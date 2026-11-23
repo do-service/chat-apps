@@ -9,22 +9,22 @@
 - В [app-config.json](<app-config.json>) задан default origin `https://chat.krista.ru`. Локальный host picker позволяет выбрать сервер; сохранённый выбор имеет приоритет над default. Оболочка использует текущую развёрнутую версию выбранного сайта.
 - Desktop bridge поддерживает выборочное снятие уведомлений и явное macOS-согласие на native notifications. Для полного сценария нужны **обе поставки**: новая оболочка с native addon и совместимый развёрнутый frontend-адаптер. Этот репозиторий не содержит и не развёртывает сайт; состав desktop-сборки не доказывает версию remote frontend или end-to-end результат.
 - Локальный `--spike` — диагностика уведомлений и lifecycle с искусственными событиями, не offline-версия Chat и не проверка реальных сообщений.
-- Версия подготовки preview — `0.1.1-preview.5`. Сохраняются существующие имя `Chat Desktop Spike`, npm package `chat-desktop-spike`, app ID `ru.exz-vps.chat.desktop.spike` и профиль/session partition. Обновление не сбрасывает сохранённые предпочтения пользователя.
+- Версия подготовки preview — `0.1.1-preview.6`. Сохраняются существующие имя `Chat Desktop Spike`, npm package `chat-desktop-spike`, app ID `ru.exz-vps.chat.desktop.spike` и профиль/session partition. Обновление не сбрасывает сохранённые предпочтения пользователя.
 - Публичная доступность репозитория не выдаёт open-source лицензию. В [package.json](<package.json>) остаются `license: UNLICENSED` и `private: true`; последнее запрещает случайную npm-публикацию, а не определяет видимость репозитория.
 
-## Preview и загрузки — подготовка preview.5
+## Preview и загрузки — подготовка preview.6
 
-Готовится публичный **`v0.1.1-preview.5`** для Windows x64, macOS arm64/x64 и Linux x64, не production-релиз. Добавлены локальные настройки прокси; сохраняются цветные иконки всех платформ, updater и выбор сервера с default `https://chat.krista.ru`. Android исключён. CI-сборки, установщики и публикация preview.5 **ещё не подтверждены**. Прямые ссылки ниже — ожидаемые адреса после отдельной публикации, до неё могут возвращать 404; `/releases/latest` не является адресом preview.
+Готовится публичный **`v0.1.1-preview.6`** для Windows x64, macOS arm64/x64 и Linux x64, не production-релиз. Добавлены локальные настройки прокси; сохраняются цветные иконки всех платформ, updater и выбор сервера с default `https://chat.krista.ru`. Android исключён. CI-сборки, установщики и публикация preview.6 **ещё не подтверждены**. Прямые ссылки ниже — ожидаемые адреса после отдельной публикации, до неё могут возвращать 404; `/releases/latest` не является адресом preview.
 
-[Публичный prerelease `v0.1.1-preview.3`](https://github.com/do-service/chat-apps/releases/tag/v0.1.1-preview.3) опубликован **2026-11-15**: четыре installers, updater metadata/blockmap и `SHA256SUMS.txt`. Также сохранены [preview.2](https://github.com/do-service/chat-apps/releases/tag/v0.1.1-preview.2) и [preview.1](https://github.com/do-service/chat-apps/releases/tag/v0.1.1-preview.1). Это история предыдущих версий, не подтверждение CI, запуска или установленной приёмки preview.5. Клиенты без рабочего встроенного updater требуют ручного bootstrap на новую оболочку.
+Предыдущий публичный prerelease — [v0.1.1-preview.4](https://github.com/do-service/chat-apps/releases/tag/v0.1.1-preview.4). Preview.5 остался черновиком. Исправление переходов из уведомлений в топики относится к отдельно развёртываемому сайту и не входит в установщик. Клиенты без рабочего встроенного updater требуют ручной установки новой оболочки.
 
-| Платформа | Ожидаемый installer preview.5 |
+| Платформа | Ожидаемый installer preview.6 |
 | --- | --- |
-| Windows x64 | [NSIS .exe](https://github.com/do-service/chat-apps/releases/download/v0.1.1-preview.5/chat-desktop-spike-0.1.1-preview.5-win-x64.exe) |
-| macOS Apple Silicon | [DMG arm64](https://github.com/do-service/chat-apps/releases/download/v0.1.1-preview.5/chat-desktop-spike-0.1.1-preview.5-mac-arm64.dmg) |
-| macOS Intel | [DMG x64](https://github.com/do-service/chat-apps/releases/download/v0.1.1-preview.5/chat-desktop-spike-0.1.1-preview.5-mac-x64.dmg) |
-| Linux x64 | [AppImage x86_64](https://github.com/do-service/chat-apps/releases/download/v0.1.1-preview.5/chat-desktop-spike-0.1.1-preview.5-linux-x86_64.AppImage) |
-| Контрольные суммы | [SHA256SUMS.txt — четыре installers и updater metadata/blockmap](https://github.com/do-service/chat-apps/releases/download/v0.1.1-preview.5/SHA256SUMS.txt) |
+| Windows x64 | [NSIS .exe](https://github.com/do-service/chat-apps/releases/download/v0.1.1-preview.6/chat-desktop-spike-0.1.1-preview.6-win-x64.exe) |
+| macOS Apple Silicon | [DMG arm64](https://github.com/do-service/chat-apps/releases/download/v0.1.1-preview.6/chat-desktop-spike-0.1.1-preview.6-mac-arm64.dmg) |
+| macOS Intel | [DMG x64](https://github.com/do-service/chat-apps/releases/download/v0.1.1-preview.6/chat-desktop-spike-0.1.1-preview.6-mac-x64.dmg) |
+| Linux x64 | [AppImage x86_64](https://github.com/do-service/chat-apps/releases/download/v0.1.1-preview.6/chat-desktop-spike-0.1.1-preview.6-linux-x86_64.AppImage) |
+| Контрольные суммы | [SHA256SUMS.txt — четыре installers и updater metadata/blockmap](https://github.com/do-service/chat-apps/releases/download/v0.1.1-preview.6/SHA256SUMS.txt) |
 
 Сверьте SHA-256 до установки. Windows preview остаётся unsigned, без доверенной подписи; macOS использует ad-hoc signing, **без Developer ID и notarization**. Возможны SmartScreen/Gatekeeper warnings или отказ запуска. Не отключайте защиты ОС ради запуска; зафиксируйте отказ как ограничение. Linux updater допускается только для установленного writable AppImage; его N→N+1 приёмка ещё не проведена. Unsigned Windows остаётся external/manual fallback без trusted publisher; signature verification не отключается. macOS обновляется только внешним DMG нужной архитектуры, без ZIP/updater metadata.
 
@@ -164,7 +164,7 @@ npm run package:linux     # Linux: AppImage x64
 npm run package:dir       # распакованное приложение текущей ОС
 ```
 
-Результат появляется в `release`. Базовое имя: `chat-desktop-spike-0.1.1-preview.5-<os>-<arch>.<ext>` (Linux x64 расширяется packager-ом как `x86_64`). Для публичного распространения эти команды сами по себе недостаточны: нужны отдельные решения о signing, notarization и установленная OS-приёмка.
+Результат появляется в `release`. Базовое имя: `chat-desktop-spike-0.1.1-preview.6-<os>-<arch>.<ext>` (Linux x64 расширяется packager-ом как `x86_64`). Для публичного распространения эти команды сами по себе недостаточны: нужны отдельные решения о signing, notarization и установленная OS-приёмка.
 
 [Desktop CI](<.github/workflows/desktop.yml>) предназначен для тестовых native-сборок на стандартных hosted runners:
 
@@ -185,7 +185,7 @@ Workflow создаёт Actions artifacts `desktop-test-<platform>-<run_id>-<run
 
 Отдельный [manual Android workflow](<.github/workflows/android.yml>) собирает тестовый APK на Linux runner из проверенного frontend/mobile snapshot GitLab, без публикации backend, истории или raw source archive. Инструкции, доступ только из `main`, Secrets, точный artifact allowlist и ограничения debug-подписи — в [Android CI](<ANDROID_CI.md>). Этот job не меняет desktop-сборку и не публикует Release/Google Play. Успех локальных helper-тестов сам по себе не означает, что APK уже собран.
 
-Android signing/release preparation не входит в desktop preview.5 и не является его CI-зависимостью.
+Android signing/release preparation не входит в desktop preview.6 и не является его CI-зависимостью.
 
 ## Приёмка и известные риски
 
@@ -193,4 +193,4 @@ Android signing/release preparation не входит в desktop preview.5 и н
 
 Известная оговорка: отдельные audit от 2026-11-08 и 2026-11-09 сообщили moderate advisory [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) в build-time цепочке `minimatch` через packaging tools; high/critical не зафиксированы. Manifest и lock подтверждают devDependency-цепочку; это не утверждение об exploit в renderer. Подробности — в [ACCEPTANCE.md](<ACCEPTANCE.md>). Исправление/override зависимостей здесь не выполнялись. Audit нужно повторять отдельно; закреплённые версии и успешные тесты не означают «уязвимостей нет».
 
-Исторические результаты `0.1.0` и предыдущих preview не перенесены в новую версию; CI-сборки, установщики, публикация и приёмка установленного preview.5 пока не подтверждены. Lead заполняет фактические проверки отдельно в [ACCEPTANCE.md](<ACCEPTANCE.md>). Это не протокол production deployment.
+Исторические результаты `0.1.0` и предыдущих preview не перенесены в новую версию; CI-сборки, установщики, публикация и приёмка установленного preview.6 пока не подтверждены. Lead заполняет фактические проверки отдельно в [ACCEPTANCE.md](<ACCEPTANCE.md>). Это не протокол production deployment.
