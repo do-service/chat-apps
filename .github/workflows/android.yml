@@ -8,7 +8,7 @@ on:
         description: "Full GitLab main commit SHA (must still be the main tip)"
         required: true
         type: string
-        default: "7c9b6686f67a8b9c0bd179e8b405a18514a4d85c"
+        default: "2f0cf89cca72bc9155b417a8d162ee45808fa15f"
 
 permissions:
   contents: read
@@ -84,7 +84,7 @@ jobs:
 
       - name: Build the bundled frontend
         working-directory: ${{ runner.temp }}/android-source/mobile
-        run: npm run build
+        run: npm run build && npm run bundle -- --android
 
       - name: Snapshot native inputs before generating Capacitor assets
         run: |
@@ -94,12 +94,15 @@ jobs:
           root = Path(os.environ['RUNNER_TEMP']) / 'android-source/mobile/android'
           files = sorted(path for path in root.rglob('*') if path.is_file())
           assert files and all(not path.is_symlink() for path in files)
+          assert not any(root.rglob('google-services.json')), 'Exported Firebase configuration rejected'
           state = {path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest() for path in files}
           (Path(os.environ['RUNNER_TEMP']) / 'android-native-inputs.json').write_text(json.dumps(state))
           PY
 
       - name: Generate Android assets without changing reviewed native inputs
         working-directory: ${{ runner.temp }}/android-source/mobile
+        env:
+          CHAT_MOBILE_PLATFORM: android
         run: |
           npm exec --yes=false -- cap sync android
           python3 - <<'PY'
@@ -111,7 +114,7 @@ jobs:
               path = root / name
               assert path.is_file() and not path.is_symlink(), 'Native input removed or replaced'
               assert hashlib.sha256(path.read_bytes()).hexdigest() == digest, 'Capacitor changed a reviewed native input'
-          assert not (root / 'app/google-services.json').exists(), 'This preview must not contain Firebase configuration'
+          assert not any(root.rglob('google-services.json')), 'Debug build must not contain Firebase configuration'
           PY
           python3 android/tests/source_checks.py
           node --experimental-strip-types --test android/tests/wire-envelope.test.mjs

@@ -1,0 +1,267 @@
+name: Android signed release preparation (manual)
+run-name: Android signed release preparation run ${{ github.run_number }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: "Full approved GitLab main commit SHA (must still be the main tip)"
+        required: true
+        type: string
+      version_code:
+        description: "Android versionCode strictly greater than every prior published APK (2..2100000000)"
+        required: true
+        type: string
+      version_name:
+        description: "Native Android versionName, not the web build ID"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  EXPECTED_SOURCE_SHA: ${{ inputs.source_sha }}
+  ANDROID_VERSION_CODE: ${{ inputs.version_code }}
+  ANDROID_VERSION_NAME: ${{ inputs.version_name }}
+
+jobs:
+  build:
+    name: Build unsigned Android APK without signing credentials
+    if: github.repository == 'do-service/chat-apps' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    environment: android-release-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      handoff_id: ${{ steps.handoff.outputs.artifact-id }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out trusted CI helpers without persisted credentials
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24.19.0"
+          package-manager-cache: false
+
+      # Policy tests use the already locked YAML parser; do not run Electron lifecycle scripts here.
+      - name: Install trusted locked helper dependencies without lifecycle scripts
+        run: npm ci --ignore-scripts
+
+      - name: Test trusted source, artifact, signing, and workflow helpers
+        run: |
+          node --test scripts/android-source.test.mjs scripts/android-workflow.test.mjs scripts/release-workflows.test.mjs
+          python3 -B -m unittest discover -s scripts -p '*_test.py'
+
+      - name: Export only the approved GitLab frontend and mobile snapshot
+        env:
+          GITLAB_READ_USERNAME: ${{ secrets.GITLAB_READ_USERNAME }}
+          GITLAB_READ_TOKEN: ${{ secrets.GITLAB_READ_TOKEN }}
+          EXPECTED_SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          node scripts/android-source.mjs "$RUNNER_TEMP/android-source" > "$RUNNER_TEMP/android-source-meta.json"
+
+      - name: Set up Java 21
+        uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Ensure the pinned Android SDK packages
+        run: |
+          test -n "${ANDROID_HOME:-}"
+          if ! test -f "$ANDROID_HOME/platforms/android-37.0/android.jar" || ! test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" || ! test -x "$ANDROID_HOME/build-tools/36.0.0/aapt"; then
+            test -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-37.0" "build-tools;36.0.0"
+          fi
+          test -f "$ANDROID_HOME/platforms/android-37.0/android.jar"
+          test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          test -x "$ANDROID_HOME/build-tools/36.0.0/aapt"
+
+      - name: Install only the exported locked dependencies
+        run: |
+          npm --prefix "$RUNNER_TEMP/android-source/frontend" ci
+          npm --prefix "$RUNNER_TEMP/android-source/mobile" ci
+
+      - name: Test the exported frontend and mobile contract
+        run: |
+          npm --prefix "$RUNNER_TEMP/android-source/frontend" test -- --maxWorkers=2
+          npm --prefix "$RUNNER_TEMP/android-source/mobile" test
+          npm --prefix "$RUNNER_TEMP/android-source/mobile" run typecheck
+
+      - name: Build the bundled frontend
+        working-directory: ${{ runner.temp }}/android-source/mobile
+        run: npm run build && npm run bundle -- --android
+
+      - name: Snapshot native inputs before generating Capacitor assets
+        run: |
+          python3 -B - <<'PY'
+          from pathlib import Path
+          import hashlib, json, os
+          root = Path(os.environ['RUNNER_TEMP']) / 'android-source/mobile/android'
+          files = sorted(path for path in root.rglob('*') if path.is_file())
+          assert files and all(not path.is_symlink() for path in files)
+          assert not any(root.rglob('google-services.json')), 'Exported Firebase configuration rejected'
+          state = {path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest() for path in files}
+          (Path(os.environ['RUNNER_TEMP']) / 'android-native-inputs.json').write_text(json.dumps(state))
+          PY
+
+      - name: Generate Android assets without changing reviewed native inputs
+        working-directory: ${{ runner.temp }}/android-source/mobile
+        env:
+          CHAT_MOBILE_PLATFORM: android
+        run: |
+          npm exec --yes=false -- cap sync android
+          python3 -B - <<'PY'
+          from pathlib import Path
+          import hashlib, json, os
+          root = Path.cwd() / 'android'
+          state = json.loads((Path(os.environ['RUNNER_TEMP']) / 'android-native-inputs.json').read_text())
+          for name, digest in state.items():
+              path = root / name
+              assert path.is_file() and not path.is_symlink(), 'Native input removed or replaced'
+              assert hashlib.sha256(path.read_bytes()).hexdigest() == digest, 'Capacitor changed a reviewed native input'
+          assert not any(root.rglob('google-services.json')), 'Exported Firebase configuration rejected'
+          PY
+          python3 -B android/tests/source_checks.py
+          node --experimental-strip-types --test android/tests/wire-envelope.test.mjs
+
+      - name: Build and check unsigned release with protected Firebase client configuration
+        env:
+          ANDROID_SIGNING_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+          ANDROID_FIREBASE_GOOGLE_SERVICES_JSON: ${{ secrets.ANDROID_FIREBASE_GOOGLE_SERVICES_JSON }}
+        run: |
+          python3 -B scripts/android_signing.py --source "$RUNNER_TEMP/android-source"
+          python3 -B scripts/android_release.py \
+            --source "$RUNNER_TEMP/android-source" \
+            --apk "$RUNNER_TEMP/android-source/mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk" \
+            --output "$RUNNER_TEMP/android-release-handoff" \
+            --source-commit "$EXPECTED_SOURCE_SHA" \
+            --workflow-commit "$GITHUB_SHA" \
+            --build-tools "$ANDROID_HOME/build-tools/36.0.0"
+
+      - name: Remove private source workspace before handoff
+        if: always()
+        run: |
+          python3 -B - <<'PY'
+          from pathlib import Path
+          import os, shutil
+          base = Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+          source = base / 'android-source'
+          if source.exists() or source.is_symlink():
+              assert not source.is_symlink() and source.resolve() == base / 'android-source'
+              shutil.rmtree(source)
+          for name in ['android-source-meta.json', 'android-native-inputs.json']:
+              path = base / name
+              if path.exists() or path.is_symlink():
+                  assert path.is_file() and not path.is_symlink() and path.resolve().parent == base
+                  path.unlink()
+          PY
+
+      - name: Upload non-publishable unsigned CI handoff
+        if: success()
+        id: handoff
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: android-unsigned-handoff-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/android-release-handoff/candidate-unsigned.apk
+            ${{ runner.temp }}/android-release-handoff/build-inputs.json
+          if-no-files-found: error
+          include-hidden-files: false
+          compression-level: 0
+          retention-days: 1
+
+      - name: Record the source and immutable APK handoff for signing reviewers
+        env:
+          HANDOFF_ID: ${{ steps.handoff.outputs.artifact-id }}
+        run: |
+          [[ "$HANDOFF_ID" =~ ^[1-9][0-9]*$ && "$EXPECTED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          digest=$(sha256sum "$RUNNER_TEMP/android-release-handoff/candidate-unsigned.apk")
+          printf 'Source: `%s`\n\nUnsigned APK SHA-256: `%s`\n\nHandoff artifact ID: `%s`\n' \
+            "$EXPECTED_SOURCE_SHA" "${digest%% *}" "$HANDOFF_ID" >> "$GITHUB_STEP_SUMMARY"
+
+  sign:
+    name: Verify and sign on a clean protected runner
+    if: github.repository == 'do-service/chat-apps' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: build
+    environment: android-release-sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out trusted CI helpers without persisted credentials
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+
+      - name: Set up Java 21
+        uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Require pinned preinstalled verification and signing tools
+        run: |
+          test -n "${ANDROID_HOME:-}"
+          test -x "$ANDROID_HOME/build-tools/36.0.0/aapt"
+          test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          test -x "$ANDROID_HOME/build-tools/36.0.0/zipalign"
+
+      - name: Require an exact handoff artifact ID before download
+        env:
+          HANDOFF_ID: ${{ needs.build.outputs.handoff_id }}
+        run: '[[ "$HANDOFF_ID" =~ ^[1-9][0-9]*$ ]]'
+
+      - name: Download this run's exact unsigned handoff
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          artifact-ids: ${{ needs.build.outputs.handoff_id }}
+          path: ${{ runner.temp }}/android-release-handoff
+          merge-multiple: true
+
+      - name: Sign only a verified APK and reverify final signer and Firebase resources
+        id: verify
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_SIGNING_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+          ANDROID_SIGNING_CERT_SHA1: ${{ vars.ANDROID_SIGNING_CERT_SHA1 }}
+          ANDROID_FIREBASE_GOOGLE_SERVICES_JSON: ${{ secrets.ANDROID_FIREBASE_GOOGLE_SERVICES_JSON }}
+        run: |
+          python3 -B scripts/android_release.py \
+            --handoff "$RUNNER_TEMP/android-release-handoff" \
+            --runner-temp "$RUNNER_TEMP" \
+            --output "$RUNNER_TEMP/android-release-artifacts" \
+            --source-commit "$EXPECTED_SOURCE_SHA" \
+            --workflow-commit "$GITHUB_SHA" \
+            --build-tools "$ANDROID_HOME/build-tools/36.0.0"
+
+      - name: Remove private signing workspace before verified artifact upload
+        if: always()
+        run: python3 -B scripts/android_signing.py --cleanup --runner-temp "$RUNNER_TEMP"
+
+      - name: Upload only four verified release-preparation artifacts
+        if: success()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: chat-android-release-preparation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.verify.outputs.paths }}
+          if-no-files-found: error
+          include-hidden-files: false
+          compression-level: 0
+          retention-days: 3

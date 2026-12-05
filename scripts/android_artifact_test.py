@@ -1,7 +1,6 @@
 """Synthetic ZIP and mocked SDK tests; these are NOT real APK/signature acceptance."""
 import contextlib
 import hashlib
-import importlib.util
 import io
 import json
 import os
@@ -17,11 +16,9 @@ import warnings
 import zipfile
 import zlib
 
-SPEC = importlib.util.spec_from_file_location("android_artifact", Path(__file__).with_name("android_artifact.py"))
-artifact = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(artifact)
+import android_artifact as artifact
 
-CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' chat-resource: wss://chat.exz-vps.ru/livekit wss://chat.exz-vps.ru/livekit/ https://chat.exz-vps.ru/livekit https://chat.exz-vps.ru/livekit/; img-src 'self' data: blob: chat-resource: https:; media-src 'self' blob: chat-resource:; font-src 'self' data:; worker-src 'self' blob:; frame-src 'none'; child-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' chat-resource: wss://chat.krista.ru/livekit wss://chat.krista.ru/livekit/ https://chat.krista.ru/livekit https://chat.krista.ru/livekit/; img-src 'self' data: blob: chat-resource: https:; media-src 'self' blob: chat-resource:; font-src 'self' data:; worker-src 'self' blob:; frame-src 'none'; child-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
 BADGING = "package: name='ru.exzvps.chat.mobile.preview' versionCode='1' versionName='0.1.0-preview.1'\nsdkVersion:'24'\ntargetSdkVersion:'36'\napplication-label:'Chat'\napplication-debuggable\n"
 CERT = "Verifies\nVerified using v2 scheme (APK Signature Scheme v2): true\nNumber of signers: 1\nSigner #1 certificate DN: CN=Android Debug, O=Android, C=US\nSigner #1 certificate SHA-256 digest: " + "ab" * 32 + "\n"
 CLASSES = ["Lru/exzvps/chat/mobile/preview/" + name + ";" for name in ["ChatMobilePlugin", "GuardedMessageHandler", "ChatRuntime"]]
@@ -68,7 +65,7 @@ class ArtifactTests(unittest.TestCase):
         self.source = self.temporary / "source"
         self.www = self.source / "mobile/www"
         self.www.mkdir(parents=True)
-        self.config = {"appId": "ru.exzvps.chat.mobile.preview", "appName": "Chat", "webDir": "www", "server": {"hostname": "localhost", "androidScheme": "https", "cleartext": False}, "plugins": {"CapacitorHttp": {"enabled": False}, "CapacitorCookies": {"enabled": False}}}
+        self.config = {"appId": "ru.exzvps.chat.mobile.preview", "appName": "Chat", "webDir": "www", "server": {"hostname": "krista.localhost", "androidScheme": "https", "cleartext": False}, "plugins": {"CapacitorHttp": {"enabled": False}, "CapacitorCookies": {"enabled": False}}}
         self.write("mobile/package.json", json.dumps({"dependencies": {"@capacitor/core": "8.6.0"}, "devDependencies": {"@capacitor/android": "8.6.0", "@capacitor/cli": "8.6.0"}}))
         self.write("mobile/node_modules/@capacitor/android/package.json", '{"version":"8.6.0"}')
         self.write("mobile/node_modules/@capacitor/cli/package.json", '{"version":"8.6.0"}')

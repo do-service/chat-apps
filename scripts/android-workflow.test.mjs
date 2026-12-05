@@ -38,6 +38,10 @@ function assertPolicy(text) {
   }
   assert.match(text, /node scripts\/android-source\.mjs "\$RUNNER_TEMP\/android-source"/);
   assert.match(text, /EXPECTED_SOURCE_SHA: \$\{\{ inputs\.source_sha \}\}/);
+  const bundle = steps.findIndex(step => step.includes('npm run build && npm run bundle -- --android'));
+  const sync = steps.findIndex(step => step.includes('cap sync android'));
+  assert.ok(bundle >= 0 && sync > bundle, 'Android CSP bundle must precede Capacitor sync');
+  assert.match(steps[sync], /CHAT_MOBILE_PLATFORM: android/);
   assert.match(text, /Capacitor changed a reviewed native input/);
   assert.match(text, /testDebugUnitTest lintDebug assembleDebug/);
   assert.doesNotMatch(text, /assembleRelease|publishRelease|gh release|--publish always|git add -f/);

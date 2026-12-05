@@ -40,8 +40,15 @@ MAX_MEMBER = 64 * 1024 * 1024
 MAX_TOTAL = 512 * 1024 * 1024
 MAX_ENTRIES = 20000
 MAX_WWW = 128 * 1024 * 1024
-CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' chat-resource: wss://chat.exz-vps.ru/livekit wss://chat.exz-vps.ru/livekit/ https://chat.exz-vps.ru/livekit https://chat.exz-vps.ru/livekit/; img-src 'self' data: blob: chat-resource: https:; media-src 'self' blob: chat-resource:; font-src 'self' data:; worker-src 'self' blob:; frame-src 'none'; child-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' chat-resource: wss://chat.krista.ru/livekit wss://chat.krista.ru/livekit/ https://chat.krista.ru/livekit https://chat.krista.ru/livekit/; img-src 'self' data: blob: chat-resource: https:; media-src 'self' blob: chat-resource:; font-src 'self' data:; worker-src 'self' blob:; frame-src 'none'; child-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+FIREBASE_PROJECT = "chat-krista"
+FIREBASE_SENDER = "365354093562"
+FIREBASE_APP_ID = "1:365354093562:android:d61fa019921e44ed6bb243"
+FIREBASE_API_KEY = re.compile(r"AIza[A-Za-z0-9_-]{35}")
 REQUIRED_CLASSES = {"Lru/exzvps/chat/mobile/preview/" + name + ";" for name in ("ChatMobilePlugin", "GuardedMessageHandler", "ChatRuntime")}
+RELEASE_CLASSES = REQUIRED_CLASSES | {"Lru/exzvps/chat/mobile/preview/" + name + ";" for name in (
+    "NativeUpdater", "PublicUpdateFeed", "UpdatePolicy", "UpdateInstallReceiver", "UpdateCache",
+    "NativePush", "ChatMessagingService", "PushEnvelope", "ChatPolicy", "ShareIntent", "ShareInbox")}
 # Verified installed @capacitor/cli8.6.0 cordova.js136-139,218-230: no-plugin
 # copy creates ONLY these two EMPTY public files, never arbitrary plugin JS.
 EMPTY_CORDOVA = {"assets/public/cordova.js", "assets/public/cordova_plugins.js"}
@@ -64,6 +71,9 @@ VERIFIED_SDK_MEMBERS = {"assets/PublicSuffixDatabase.list": (132737, "c75ab827af
 # not a vendor content hash or a general allowance for dollar-named resources.
 COMPILED_ICON_XML_PATH = "res/drawable-v24/$ic_launcher_foreground__0.xml"
 COMPILED_ICON_XML_SIZE = 788
+# The pinned release toolchain packages a compiled ART baseline profile and its metadata.
+RELEASE_PROFILES = {"assets/dexopt/baseline.prof": b"pro\x00010\x00", "assets/dexopt/baseline.profm": b"prm\x00002\x00"}
+MAX_PROFILE = 256 * 1024
 # Fixed candidate IDs: only resources not currently VERIFIED are diagnosed.
 REJECTED_SDK_DIAGNOSTICS = {"messaging_event.proto": "firebase-messaging-event-proto",
                             "messaging_event_extension.proto": "firebase-messaging-event-extension-proto"}
@@ -217,7 +227,7 @@ def check_config(data):
     require((config.get("appId"), config.get("appName"), config.get("webDir")) == (APP_ID, "Chat", "www"), "native config identity mismatch")
     server = config.get("server", {})
     require(isinstance(server, dict) and set(server) <= {"hostname", "androidScheme", "iosScheme", "cleartext"}, "remote native UI rejected")
-    require(server.get("hostname") == "localhost" and server.get("androidScheme") == "https" and server.get("cleartext") is False, "native local origin mismatch")
+    require(server.get("hostname") == "krista.localhost" and server.get("androidScheme") == "https" and server.get("cleartext") is False, "native local origin mismatch")
     require(server.get("iosScheme", "capacitor") == "capacitor", "native scheme mismatch")
     require(config.get("plugins") == {"CapacitorHttp": {"enabled": False}, "CapacitorCookies": {"enabled": False}}, "generic native transport rejected")
 
@@ -316,7 +326,91 @@ def run_sdk(command, *, max_output=256 * 1024, timeout=60):
                 process.stdout.close()
 
 
-def tool_metadata(build_tools, candidate):
+def release_inputs(value, *, unsigned=False):
+    expected = {"version_name", "version_code", "certificate_sha256"} | (set() if unsigned else {"certificate_sha1"})
+    require(isinstance(value, dict) and set(value) == expected, "invalid release inputs")
+    require(type(value["version_code"]) is int and 0 < value["version_code"] <= 2100000000, "invalid release version code")
+    require(isinstance(value["version_name"], str) and re.fullmatch(r"[0-9][0-9A-Za-z.+-]{0,63}", value["version_name"]), "invalid release version name")
+    sizes = {"certificate_sha256": 64} if unsigned else {"certificate_sha256": 64, "certificate_sha1": 40}
+    for name, size in sizes.items():
+        fingerprint = value[name]
+        require(isinstance(fingerprint, str) and re.fullmatch(r"[0-9a-f]+", fingerprint) and len(fingerprint) == size,
+                "invalid release certificate fingerprint")
+    return dict(value)
+
+
+def verify_firebase_resources(text, api_key):
+    expected = {"google_app_id": FIREBASE_APP_ID, "gcm_defaultSenderId": FIREBASE_SENDER,
+                "project_id": FIREBASE_PROJECT, "google_api_key": api_key}
+    config = None
+    found = set()
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if line.lstrip().startswith("config "):
+            config = line.strip()
+        resource = re.match(r"\s+resource 0x[0-9a-f]{8} ([^: ]+):string/(\w+):", line)
+        if not resource or resource[2] not in expected:
+            continue
+        name = resource[2]
+        require(resource[1] == APP_ID and config == "config (default):" and name not in found,
+                "unexpected Firebase resource scope")
+        value = re.fullmatch(r'\s+\(string(?:8|16)\) "([^"\\]+)"', lines[index + 1]) if index + 1 < len(lines) else None
+        require(value and value[1] == expected[name], "compiled Firebase resource mismatch")
+        found.add(name)
+    require(found == set(expected), "required compiled Firebase resources missing")
+
+
+def release_manifest(text):
+    nodes, stack = [], []
+    for line in text.splitlines():
+        element = re.fullmatch(r"( *)E: ([A-Za-z0-9_-]+)(?: .*|)", line)
+        if element:
+            indent, tag = len(element[1]), element[2]
+            while stack and stack[-1]["indent"] >= indent:
+                stack.pop()
+            node = {"tag": tag, "indent": indent, "attributes": {}, "children": []}
+            if stack:
+                stack[-1]["children"].append(node)
+            nodes.append(node)
+            require(len(nodes) <= 2048, "compiled manifest limit")
+            stack.append(node)
+        else:
+            attribute = re.fullmatch(r"( *)A: android:([A-Za-z0-9_]+)(?:\(0x[0-9a-f]+\))?=(.*)", line)
+            if attribute:
+                require(stack and len(attribute[1]) > stack[-1]["indent"], "invalid compiled manifest scope")
+                values = stack[-1]["attributes"]
+                require(attribute[2] not in values, "duplicate compiled manifest attribute")
+                values[attribute[2]] = attribute[3]
+    def name(node):
+        match = re.match(r'"([A-Za-z0-9_.]+)"(?: |$)', node["attributes"].get("name", ""))
+        return match[1] if match else None
+    require(nodes and nodes[0]["tag"] == "manifest", "compiled manifest missing")
+    permissions = [name(node) for node in nodes if node["tag"] == "uses-permission"]
+    expected = {"android.permission.INTERNET", "android.permission.POST_NOTIFICATIONS", "android.permission.REQUEST_INSTALL_PACKAGES"}
+    require(expected <= set(permissions) and len(permissions) == len(set(permissions)) and None not in permissions, "installer permission mismatch")
+    require(not set(permissions) & {"android.permission.INSTALL_PACKAGES", "android.permission.MANAGE_EXTERNAL_STORAGE", "android.permission.REQUEST_DELETE_PACKAGES"}, "unexpected privileged installer permission")
+    receivers = [node for node in nodes if node["tag"] == "receiver" and name(node) in {".UpdateInstallReceiver", APP_ID + ".UpdateInstallReceiver"}]
+    require(len(receivers) == 1 and not receivers[0]["children"] and receivers[0]["attributes"].get("exported") == "(type 0x12)0x0", "installer receiver must be private and explicit")
+    apps = [node for node in nodes[0]["children"] if node["tag"] == "application"]
+    require(len(apps) == 1, "compiled application manifest missing")
+    components = apps[0]["children"]
+    for option in ("firebase_messaging_auto_init_enabled", "firebase_analytics_collection_enabled"):
+        flags = [node["attributes"].get("value") for node in components if node["tag"] == "meta-data" and name(node) == option]
+        require(flags == ["(type 0x12)0x0"], "Firebase must stay explicit opt-in")
+    provider_name = "com.google.firebase.provider.FirebaseInitProvider"
+    providers = [node for node in components if node["tag"] == "provider"]
+    require(sum(name(node) == provider_name for node in providers) == 1, "Firebase initializer missing")
+    for node in providers:
+        require(name(node) in {provider_name, "androidx.startup.InitializationProvider"}
+                and node["attributes"].get("exported") == "(type 0x12)0x0", "general content provider rejected")
+    services = [node for node in components if node["tag"] == "service" and name(node) in {".ChatMessagingService", APP_ID + ".ChatMessagingService"}]
+    require(len(services) == 1 and services[0]["attributes"].get("exported") == "(type 0x12)0x0", "private FCM service missing")
+    actions = [name(action) for child in services[0]["children"] if child["tag"] == "intent-filter"
+               for action in child["children"] if action["tag"] == "action"]
+    require(actions == ["com.google.firebase.MESSAGING_EVENT"], "FCM service action mismatch")
+
+
+def tool_metadata(build_tools, candidate, release=None, firebase_api_key=None, *, unsigned=False):
     tools = secure_path(build_tools, directory=True)
     properties = read_small(tools / "source.properties", 65536).decode("utf-8")
     require(re.findall(r"(?m)^Pkg\.Revision\s*=\s*([^\r\n]+)\s*$", properties) == [BUILD_TOOLS], "SDK build-tools revision mismatch")
@@ -327,6 +421,29 @@ def tool_metadata(build_tools, candidate):
     aapt_version = run_sdk([aapt, "version"], max_output=4096).strip()
     require(re.fullmatch(r"[0-9][0-9A-Za-z._+-]{0,63}", signer_version), "unrecognized apksigner version")
     require(re.fullmatch(r"Android Asset Packaging Tool, v[0-9A-Za-z._+-]{1,96}", aapt_version), "unrecognized aapt version")
+    certificate = "" if unsigned else verify_signature(signer, candidate, release)
+    badging = run_sdk([aapt, "dump", "badging", candidate])
+    packages = re.findall(r"(?m)^package: ([^\r\n]+)", badging)
+    require(len(packages) == 1, "missing package metadata")
+    fields = dict(re.findall(r"([A-Za-z][A-Za-z0-9]*)='([^']*)'", packages[0]))
+    expected_version = (VERSION, "1") if release is None else (release["version_name"], str(release["version_code"]))
+    require((fields.get("name"), fields.get("versionName"), fields.get("versionCode")) == (APP_ID, *expected_version), "APK package/version mismatch")
+    require(re.findall(r"(?m)^sdkVersion:'([0-9]+)'\s*$", badging) == ["24"], "APK min SDK mismatch")
+    require(re.findall(r"(?m)^targetSdkVersion:'([0-9]+)'\s*$", badging) == ["36"], "APK target SDK mismatch")
+    debuggable = re.search(r"(?m)^application-debuggable\s*$", badging) is not None
+    require(debuggable if release is None else not debuggable, "APK debug/release mode mismatch")
+    require(re.search(r"(?m)^application-label:'Chat'\s*$", badging), "APK display name mismatch")
+    if release is not None:
+        release_manifest(run_sdk([aapt, "dump", "xmltree", candidate, "AndroidManifest.xml"], max_output=1024 * 1024))
+        resources = run_sdk([aapt, "dump", "--values", "resources", candidate], max_output=8 * 1024 * 1024)
+        verify_firebase_resources(resources, firebase_api_key)
+    else:
+        resources = run_sdk([aapt, "dump", "resources", candidate], max_output=8 * 1024 * 1024)
+        require(not re.search(r":string/(?:google_app_id|gcm_defaultSenderId|google_api_key|google_crash_reporting_api_key|default_web_client_id|firebase_database_url|google_storage_bucket)\b", resources), "compiled Firebase configuration rejected")
+    return {"build_tools": BUILD_TOOLS, "apksigner": signer_version, "aapt": aapt_version, "python": platform.python_version()}, certificate
+
+
+def verify_signature(signer, candidate, release):
     verified = run_sdk([signer, "verify", "--verbose", "--print-certs", candidate])
     require(re.search(r"(?m)^Verifies\s*$", verified), "APK signature not verified")
     require(re.findall(r"(?m)^Number of signers: ([0-9]+)\s*$", verified) == ["1"], "unexpected APK signers")
@@ -334,22 +451,17 @@ def tool_metadata(build_tools, candidate):
     subjects = re.findall(r"(?m)^Signer #1 certificate DN: ([^\r\n]+)", verified)
     digests = re.findall(r"(?m)^Signer #1 certificate SHA-256 digest: ([0-9a-fA-F]{64})\s*$", verified)
     require(len(subjects) == len(digests) == 1, "missing APK certificate metadata")
-    require(sorted(part.strip() for part in subjects[0].split(",")) == ["C=US", "CN=Android Debug", "O=Android"], "non-debug signing identity rejected")
-    badging = run_sdk([aapt, "dump", "badging", candidate])
-    packages = re.findall(r"(?m)^package: ([^\r\n]+)", badging)
-    require(len(packages) == 1, "missing package metadata")
-    fields = dict(re.findall(r"([A-Za-z][A-Za-z0-9]*)='([^']*)'", packages[0]))
-    require((fields.get("name"), fields.get("versionName"), fields.get("versionCode")) == (APP_ID, VERSION, "1"), "APK package/version mismatch")
-    require(re.findall(r"(?m)^sdkVersion:'([0-9]+)'\s*$", badging) == ["24"], "APK min SDK mismatch")
-    require(re.findall(r"(?m)^targetSdkVersion:'([0-9]+)'\s*$", badging) == ["36"], "APK target SDK mismatch")
-    require(re.search(r"(?m)^application-debuggable\s*$", badging), "APK must be debuggable")
-    require(re.search(r"(?m)^application-label:'Chat'\s*$", badging), "APK display name mismatch")
-    resources = run_sdk([aapt, "dump", "resources", candidate], max_output=8 * 1024 * 1024)
-    require(not re.search(r":string/(?:google_app_id|gcm_defaultSenderId|google_api_key|default_web_client_id|firebase_database_url|google_storage_bucket)\b", resources), "compiled Firebase configuration rejected")
-    return {"build_tools": BUILD_TOOLS, "apksigner": signer_version, "aapt": aapt_version, "python": platform.python_version()}, digests[0].lower()
+    if release is None:
+        require(sorted(part.strip() for part in subjects[0].split(",")) == ["C=US", "CN=Android Debug", "O=Android"], "non-debug signing identity rejected")
+    else:
+        require(not re.search(r"(?:^|,)\s*CN\s*=\s*Android Debug\s*(?:,|$)", subjects[0], re.I), "debug signing identity rejected")
+        sha1 = re.findall(r"(?m)^Signer #1 certificate SHA-1 digest: ([0-9a-fA-F]{40})[ \t]*$", verified)
+        require(digests[0].lower() == release["certificate_sha256"] and [value.lower() for value in sha1] == [release["certificate_sha1"]],
+                "release signing certificate mismatch")
+    return digests[0].lower()
 
 
-def dex_classes(data):
+def dex_classes(data, required_classes=REQUIRED_CLASSES):
     require(len(data) >= 112 and data[:8] in {b"dex\n" + version + b"\0" for version in (b"035", b"037", b"038", b"039", b"040")}, "unsupported DEX header")
     integer = lambda offset: struct.unpack_from("<I", data, offset)[0]
     require((integer(32), integer(36), integer(40)) == (len(data), 112, 0x12345678), "invalid DEX bounds")
@@ -379,7 +491,7 @@ def dex_classes(data):
         end = data.find(b"\0", offset, min(offset + 8192, len(data)))
         require(end >= offset, "invalid DEX descriptor")
         descriptor = data[offset:end].decode("ascii", errors="replace")
-        if descriptor in REQUIRED_CLASSES:
+        if descriptor in required_classes:
             result.add(descriptor)
     return result
 
@@ -419,21 +531,38 @@ def diagnose_rejected_sdk_member(archive, info):
     print(f"{prefix} bytes={len(data)} sha256={hashlib.sha256(data).hexdigest()}", file=sys.stderr)
 
 
-def inspect_apk(candidate, source_files, native_assets):
-    seen, found, total = set(), set(), 0
+def optimized_release_resource(name):
+    # AGP's release resource path optimizer emits short, case-sensitive ZIP names.
+    # They are read by Android as an archive, never extracted to the runner filesystem.
+    return re.fullmatch(r"res/[A-Za-z0-9_-]{2,3}(?:\.9)?\.(?:xml|png)", name) is not None
+
+
+def inspect_apk(candidate, source_files, native_assets, required_classes=REQUIRED_CLASSES):
+    seen, folded, found, total = set(), {}, set(), 0
+    release = required_classes == RELEASE_CLASSES
+    payload = {}
     with zipfile.ZipFile(candidate) as archive:
         require(not archive.comment and len(archive.infolist()) <= MAX_ENTRIES, "APK ZIP metadata limit")
         files = {}
         for info in archive.infolist():
             name = canonical_name(info.filename, info.is_dir())
-            require(info.orig_filename == info.filename and name.casefold() not in seen, "duplicate or truncated ZIP path")
-            seen.add(name.casefold())
+            require(info.orig_filename == info.filename and name not in seen, "duplicate or truncated ZIP path")
+            seen.add(name)
             mode = info.external_attr >> 16
             require(stat.S_IFMT(mode) in (0, stat.S_IFREG, stat.S_IFDIR) and not stat.S_ISLNK(mode), "nonregular ZIP entry")
+            optimized = release and optimized_release_resource(name)
+            if optimized:
+                require(not info.is_dir() and stat.S_IFMT(mode) in (0, stat.S_IFREG) and not info.external_attr & 0x10,
+                        "optimized resource must be regular")
+            require(name.casefold() not in folded or (optimized and folded[name.casefold()]), "case-colliding ZIP path")
+            folded[name.casefold()] = optimized
             require(not info.comment and not info.flag_bits & 1 and info.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED), "unsupported ZIP encoding")
             require(info.file_size <= MAX_MEMBER and info.file_size <= max(info.compress_size, 1) * 500, "APK member size/compression limit")
             total += info.file_size
             require(total <= MAX_TOTAL, "APK total size limit")
+            if release and name in RELEASE_PROFILES:
+                require(not info.is_dir() and stat.S_IFMT(mode) in (0, stat.S_IFREG) and not info.external_attr & 0x10
+                        and 8 < info.file_size <= MAX_PROFILE, "invalid release baseline profile entry")
             if name in VERIFIED_SDK_MEMBERS or name == COMPILED_ICON_XML_PATH:
                 require(not info.is_dir() and stat.S_IFMT(mode) in (0, stat.S_IFREG) and not info.external_attr & 0x10, "SDK resource must be a regular file")
             if name == COMPILED_ICON_XML_PATH:
@@ -448,8 +577,11 @@ def inspect_apk(candidate, source_files, native_assets):
         expected = {"assets/public/" + name: value for name, value in source_files.items()}
         expected.update(native_assets)
         require(required | expected.keys() <= files.keys(), "APK assets/package incomplete")
+        if release and RELEASE_PROFILES.keys() & files.keys():
+            require(RELEASE_PROFILES.keys() <= files.keys(), "incomplete release baseline profile pair")
         for name, info in files.items():
-            if not (name in expected or name in VERIFIED_SDK_MEMBERS or name == COMPILED_ICON_XML_PATH or name in EMPTY_CORDOVA or name in {"assets/capacitor.config.json", "assets/capacitor.plugins.json"} or package_member(name)):
+            profile = release and name in RELEASE_PROFILES
+            if not (name in expected or name in VERIFIED_SDK_MEMBERS or name == COMPILED_ICON_XML_PATH or name in EMPTY_CORDOVA or name in {"assets/capacitor.config.json", "assets/capacitor.plugins.json"} or package_member(name) or profile or (release and optimized_release_resource(name))):
                 namespace = name.split("/", 1)[0] if "/" in name else ""
                 namespace = namespace if namespace in {"assets", "res", "META-INF", "kotlin", "lib"} else ("root" if not namespace else "other")
                 shape = "generated-xml" if namespace == "res" and "$" in name.rsplit("/", 1)[-1] and name.endswith(".xml") else "other"
@@ -462,7 +594,7 @@ def inspect_apk(candidate, source_files, native_assets):
                 require(info.file_size == 0, "nonempty Cordova generated extra")
             digest = hashlib.sha256()
             length = 0
-            keep = name.endswith(".dex") or name == COMPILED_ICON_XML_PATH or name in {"assets/capacitor.config.json", "assets/capacitor.plugins.json"} or name in SDK_PROPERTIES
+            keep = profile or name.endswith(".dex") or name == COMPILED_ICON_XML_PATH or name in {"assets/capacitor.config.json", "assets/capacitor.plugins.json"} or name in SDK_PROPERTIES
             collected = bytearray()
             with archive.open(info) as stream:
                 while True:
@@ -475,12 +607,15 @@ def inspect_apk(candidate, source_files, native_assets):
                     if keep:
                         collected.extend(chunk)
             require(length == info.file_size, "APK member length mismatch")
+            payload[name] = (length, digest.hexdigest())
             if name in expected:
                 require((length, digest.hexdigest()) == expected[name], "APK bundled asset mismatch")
             if name in VERIFIED_SDK_MEMBERS:
                 require((length, digest.hexdigest()) == VERIFIED_SDK_MEMBERS[name], "APK pinned SDK resource mismatch")
             if name.endswith(".dex"):
-                found.update(dex_classes(bytes(collected)))
+                found.update(dex_classes(bytes(collected), required_classes))
+            elif profile:
+                require(collected.startswith(RELEASE_PROFILES[name]), "baseline profile format mismatch")
             elif name == COMPILED_ICON_XML_PATH:
                 require(len(collected) == COMPILED_ICON_XML_SIZE and struct.unpack_from("<HHI", collected) == (3, 8, len(collected)), "compiled icon binary XML header mismatch")
             elif name == "assets/capacitor.config.json":
@@ -489,7 +624,8 @@ def inspect_apk(candidate, source_files, native_assets):
                 require(strict_json(bytes(collected)) == [], "APK native plugins rejected")
             elif name in SDK_PROPERTIES:
                 require(length <= 16384 and re.fullmatch(rb"[A-Za-z0-9_.=+\- \r\n]*", collected), "unexpected SDK property content")
-        require(found == REQUIRED_CLASSES, "native ChatMobile class definitions missing")
+        require(found == required_classes, "native ChatMobile class definitions missing")
+    return payload
 
 
 def checked_cleanup(root, expected_parent, allowed):
@@ -501,32 +637,47 @@ def checked_cleanup(root, expected_parent, allowed):
     root.rmdir()
 
 
-def stage_output(output, candidate, provenance):
+def stage_output(output, candidate, provenance, metadata=None):
+    name = provenance["apk"]["name"]
+    allowed = {name, "provenance.json", "SHA256SUMS.txt"} | ({"android-update.json"} if metadata is not None else set())
     output.mkdir(mode=0o700)
     try:
-        with (output / APK_NAME).open("xb") as destination, candidate.open("rb") as source:
+        with (output / name).open("xb") as destination, candidate.open("rb") as source:
             shutil.copyfileobj(source, destination, 65536)
         encoded = (json.dumps(provenance, sort_keys=True, indent=2) + "\n").encode()
         with (output / "provenance.json").open("xb") as destination:
             destination.write(encoded)
-        sums = provenance["apk"]["sha256"] + "  " + APK_NAME + "\n" + hashlib.sha256(encoded).hexdigest() + "  provenance.json\n"
+        sums = provenance["apk"]["sha256"] + "  " + name + "\n" + hashlib.sha256(encoded).hexdigest() + "  provenance.json\n"
+        if metadata is not None:
+            data = (json.dumps(metadata, sort_keys=True, indent=2) + "\n").encode()
+            with (output / "android-update.json").open("xb") as destination:
+                destination.write(data)
+            sums += hashlib.sha256(data).hexdigest() + "  android-update.json\n"
         with (output / "SHA256SUMS.txt").open("x", encoding="utf-8") as destination:
             destination.write(sums)
-        require({path.name for path in output.iterdir()} == OUTPUT_NAMES, "unexpected output artifact")
+        require({path.name for path in output.iterdir()} == allowed, "unexpected output artifact")
     except Exception:
-        checked_cleanup(output, output.parent, OUTPUT_NAMES)
+        checked_cleanup(output, output.parent, allowed)
         raise
 
 
-def prepare(*, source, apk, output, source_commit, workflow_commit, build_tools):
+def prepare(*, apk, output, source_commit, workflow_commit, build_tools, source=None, release=None,
+            firebase_api_key=None, bundle_inputs=None, expected_payload=None):
+    release = release_inputs(release) if release is not None else None
+    if release is not None:
+        require(isinstance(firebase_api_key, str) and FIREBASE_API_KEY.fullmatch(firebase_api_key), "invalid Firebase verification input")
     require(re.fullmatch(r"[0-9a-f]{40}", source_commit) and re.fullmatch(r"[0-9a-f]{40}", workflow_commit), "commit must be exact lowercase SHA40")
-    source = secure_path(source, directory=True)
     apk = secure_path(apk)
     output = secure_path(output, missing=True)
-    require(not output.is_relative_to(source), "artifact output must be outside private export")
     size = apk.stat().st_size
     require(0 < size <= MAX_APK, "APK file size limit")
-    source_files, native_assets, bundle = source_bundle(source)
+    if bundle_inputs is None:
+        source = secure_path(source, directory=True)
+        require(not output.is_relative_to(source), "artifact output must be outside private export")
+        bundle_inputs = source_bundle(source)
+    else:
+        require(release is not None and source is None, "detached verification is release only")
+    source_files, native_assets, bundle = bundle_inputs
     print("android-artifact: phase=source-bundle-ok", file=sys.stderr)
     temporary = Path(tempfile.mkdtemp(prefix="chat-android-verify-")).resolve()
     parent = Path(tempfile.gettempdir()).resolve()
@@ -546,9 +697,11 @@ def prepare(*, source, apk, output, source_commit, workflow_commit, build_tools)
                 destination.write(chunk)
         require(copied == size, "APK changed during snapshot")
         candidate.chmod(0o400)
-        inspect_apk(candidate, source_files, native_assets)
+        payload = inspect_apk(candidate, source_files, native_assets, RELEASE_CLASSES if release is not None else REQUIRED_CLASSES)
+        if expected_payload is not None:
+            require(release is not None and payload == expected_payload, "APK payload changed while aligning or signing")
         print("android-artifact: phase=apk-inspection-ok", file=sys.stderr)
-        tools, certificate = tool_metadata(build_tools, candidate)
+        tools, certificate = tool_metadata(build_tools, candidate, release, firebase_api_key)
         print("android-artifact: phase=sdk-verification-ok", file=sys.stderr)
         require(hashlib.sha256(candidate.read_bytes()).hexdigest() == digest.hexdigest(), "verified APK snapshot changed")
         provenance = {"schema_version": 1, "provenance_signed": False, "statement": "Unsigned build metadata; not an attestation or Android/device acceptance.",
@@ -557,7 +710,19 @@ def prepare(*, source, apk, output, source_commit, workflow_commit, build_tools)
                       "signing": {"apk_signature_verified": True, "certificate_sha256": certificate, "debug_subject": "CN=Android Debug, O=Android, C=US", "trusted_release_identity": False},
                       "apk": {"name": APK_NAME, "bytes": copied, "sha256": digest.hexdigest()}, "tools": tools, "bundle": bundle,
                       "acceptance": {"android_device": False, "idp": False, "fcm_delivery": False, "play_release": False}}
-        stage_output(output, candidate, provenance)
+        metadata = None
+        if release is not None:
+            name = f"chat-mobile-preview-{release['version_code']}.apk"
+            provenance["package"].update(version_name=release["version_name"], version_code=release["version_code"], debuggable=False)
+            provenance["signing"] = {"apk_signature_verified": True, "certificate_sha256": certificate, "trusted_release_identity": True}
+            provenance["apk"]["name"] = name
+            metadata = {"schemaVersion": 1, "platform": "android", "channel": "preview", "packageId": APP_ID,
+                        "versionName": release["version_name"], "versionCode": release["version_code"], "assetName": name,
+                        "size": copied, "sha256": digest.hexdigest(), "certificateSha256": certificate, "minSdk": 24}
+        if metadata is None:
+            stage_output(output, candidate, provenance)
+        else:
+            stage_output(output, candidate, provenance, metadata)
         return provenance
     except VerificationError:
         raise
