@@ -71,6 +71,9 @@ VERIFIED_SDK_MEMBERS = {"assets/PublicSuffixDatabase.list": (132737, "c75ab827af
 # not a vendor content hash or a general allowance for dollar-named resources.
 COMPILED_ICON_XML_PATH = "res/drawable-v24/$ic_launcher_foreground__0.xml"
 COMPILED_ICON_XML_SIZE = 788
+# AGP's release path for res/raw/zxing_beep.ogg from the official
+# com.journeyapps:zxing-android-embedded:4.3.0 AAR. No other audio is allowed.
+ZXING_RELEASE_AUDIO = {"res/E5.ogg": (6401, "9bd6f5856d9162d4a41c016976edc4bfc2dfbbff9d98f05a362a50fa678dd5bc")}
 # The pinned release toolchain packages a compiled ART baseline profile and its metadata.
 RELEASE_PROFILES = {"assets/dexopt/baseline.prof": b"pro\x00010\x00", "assets/dexopt/baseline.profm": b"prm\x00002\x00"}
 MAX_PROFILE = 256 * 1024
@@ -563,7 +566,7 @@ def inspect_apk(candidate, source_files, native_assets, required_classes=REQUIRE
             if release and name in RELEASE_PROFILES:
                 require(not info.is_dir() and stat.S_IFMT(mode) in (0, stat.S_IFREG) and not info.external_attr & 0x10
                         and 8 < info.file_size <= MAX_PROFILE, "invalid release baseline profile entry")
-            if name in VERIFIED_SDK_MEMBERS or name == COMPILED_ICON_XML_PATH:
+            if name in VERIFIED_SDK_MEMBERS or name == COMPILED_ICON_XML_PATH or (release and name in ZXING_RELEASE_AUDIO):
                 require(not info.is_dir() and stat.S_IFMT(mode) in (0, stat.S_IFREG) and not info.external_attr & 0x10, "SDK resource must be a regular file")
             if name == COMPILED_ICON_XML_PATH:
                 require(info.file_size == COMPILED_ICON_XML_SIZE, "compiled icon XML size mismatch")
@@ -581,7 +584,8 @@ def inspect_apk(candidate, source_files, native_assets, required_classes=REQUIRE
             require(RELEASE_PROFILES.keys() <= files.keys(), "incomplete release baseline profile pair")
         for name, info in files.items():
             profile = release and name in RELEASE_PROFILES
-            if not (name in expected or name in VERIFIED_SDK_MEMBERS or name == COMPILED_ICON_XML_PATH or name in EMPTY_CORDOVA or name in {"assets/capacitor.config.json", "assets/capacitor.plugins.json"} or package_member(name) or profile or (release and optimized_release_resource(name))):
+            zxing_audio = ZXING_RELEASE_AUDIO.get(name) if release else None
+            if not (name in expected or name in VERIFIED_SDK_MEMBERS or name == COMPILED_ICON_XML_PATH or name in EMPTY_CORDOVA or name in {"assets/capacitor.config.json", "assets/capacitor.plugins.json"} or package_member(name) or profile or zxing_audio or (release and optimized_release_resource(name))):
                 namespace = name.split("/", 1)[0] if "/" in name else ""
                 namespace = namespace if namespace in {"assets", "res", "META-INF", "kotlin", "lib"} else ("root" if not namespace else "other")
                 shape = "generated-xml" if namespace == "res" and "$" in name.rsplit("/", 1)[-1] and name.endswith(".xml") else "other"
@@ -612,6 +616,8 @@ def inspect_apk(candidate, source_files, native_assets, required_classes=REQUIRE
                 require((length, digest.hexdigest()) == expected[name], "APK bundled asset mismatch")
             if name in VERIFIED_SDK_MEMBERS:
                 require((length, digest.hexdigest()) == VERIFIED_SDK_MEMBERS[name], "APK pinned SDK resource mismatch")
+            if zxing_audio:
+                require((length, digest.hexdigest()) == zxing_audio, "APK pinned ZXing audio mismatch")
             if name.endswith(".dex"):
                 found.update(dex_classes(bytes(collected), required_classes))
             elif profile:

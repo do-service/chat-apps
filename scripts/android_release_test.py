@@ -178,6 +178,24 @@ class ReleaseArtifactTests(unittest.TestCase):
         self.fixture.make_apk(self.fixture.entries() + [("messaging_event.proto", b"changed SDK pin")])
         self.rejected()
 
+    def test_release_accepts_only_the_pinned_zxing_audio(self):
+        name = "res/E5.ogg"
+        production_pin = (6401, "9bd6f5856d9162d4a41c016976edc4bfc2dfbbff9d98f05a362a50fa678dd5bc")
+        self.assertEqual(artifact.ZXING_RELEASE_AUDIO, {name: production_pin})
+        fixture = b"OggS synthetic audio fixture"
+        pin = (len(fixture), hashlib.sha256(fixture).hexdigest())
+        with mock.patch.object(artifact, "ZXING_RELEASE_AUDIO", {name: pin}):
+            self.fixture.make_apk(self.entries() + [(name, fixture)])
+            with mock.patch.object(artifact, "stage_output"):
+                self.assertEqual(self.prepare()["package"]["version_code"], 42)
+            for path, data in [("res/e5.ogg", fixture), ("res/E6.ogg", fixture),
+                               (name, fixture[:-1]), (name, fixture[:-1] + b"X")]:
+                with self.subTest(path=path, length=len(data)):
+                    self.fixture.make_apk(self.entries() + [(path, data)])
+                    self.rejected()
+            self.fixture.make_apk(self.fixture.entries() + [(name, fixture)])
+            self.fixture.rejected()
+
     def test_release_requires_installer_class_definitions(self):
         self.assertEqual(artifact.RELEASE_CLASSES, RELEASE_CLASSES)
         self.fixture.make_apk()
