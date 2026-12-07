@@ -18,7 +18,7 @@ import zlib
 
 import android_artifact as artifact
 
-CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' chat-resource: wss://chat.krista.ru/livekit wss://chat.krista.ru/livekit/ https://chat.krista.ru/livekit https://chat.krista.ru/livekit/; img-src 'self' data: blob: chat-resource: https:; media-src 'self' blob: chat-resource:; font-src 'self' data:; worker-src 'self' blob:; frame-src 'none'; child-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' chat-resource: wss://chat.krista.ru/livekit wss://chat.krista.ru/livekit/ https://chat.krista.ru/livekit https://chat.krista.ru/livekit/; img-src 'self' data: blob: chat-resource: https:; media-src 'self' blob: chat-resource: https://chat.krista.ru/media/stickers/; font-src 'self' data:; worker-src 'self' blob:; frame-src 'none'; child-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
 BADGING = "package: name='ru.exzvps.chat.mobile.preview' versionCode='1' versionName='0.1.0-preview.1'\nsdkVersion:'24'\ntargetSdkVersion:'36'\napplication-label:'Chat'\napplication-debuggable\n"
 CERT = "Verifies\nVerified using v2 scheme (APK Signature Scheme v2): true\nNumber of signers: 1\nSigner #1 certificate DN: CN=Android Debug, O=Android, C=US\nSigner #1 certificate SHA-256 digest: " + "ab" * 32 + "\n"
 CLASSES = ["Lru/exzvps/chat/mobile/preview/" + name + ";" for name in ["ChatMobilePlugin", "GuardedMessageHandler", "ChatRuntime"]]
@@ -516,6 +516,21 @@ class ArtifactTests(unittest.TestCase):
             with self.subTest(html=html[:100]), self.assertRaises(artifact.VerificationError):
                 parser = artifact.BundleHTML()
                 parser.feed(html)
+                parser.close()
+                parser.validate()
+
+    def test_sticker_media_csp_pins_only_the_canonical_android_path(self):
+        allowed = "https://chat.krista.ru/media/stickers/"
+        index = (self.www / "index.html").read_text()
+        self.assertIn(allowed, index)
+        parser = artifact.BundleHTML()
+        parser.feed(index)
+        parser.close()
+        parser.validate()
+        for invalid in ("https:", "https://chat.krista.ru/", "https://chat.krista.ru/api/", "https://chat.exz-vps.ru/media/stickers/"):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(artifact.VerificationError, "bundled CSP mismatch"):
+                parser = artifact.BundleHTML()
+                parser.feed(index.replace(allowed, invalid))
                 parser.close()
                 parser.validate()
 
