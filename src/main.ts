@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  APP_ID, BRIDGE_VERSION, IPC, isAuthState, isBadgeCount, isIdentifier, isLoginRequest, isNotificationDismissal, isNotificationKey, isNotificationRequest, isRecord,
+  APP_ID, BRIDGE_VERSION, IPC, isAttachmentId, isAuthState, isBadgeCount, isIdentifier, isLoginRequest, isNotificationDismissal, isNotificationKey, isNotificationRequest, isRecord,
   type DesktopAuthState, type DesktopCapabilities, type DesktopEvent, type Platform, type WindowState,
 } from "./contract";
 import { resolveConfiguration, type RuntimeConfiguration } from "./config";
@@ -28,7 +28,7 @@ import { renderBadgeBitmap } from "./taskbar-badge";
 import { createLinuxDesktopIntegration } from "./linux-desktop-integration";
 import { UPDATE_IPC } from "./update-ipc";
 import {
-  ERROR_URL, SPIKE_ORIGIN, TRUSTED_ORIGIN_ARGUMENT, externalHTTPSURL, isAllowedFrameNavigation, isTrustedSender, isTrustedURL,
+  ATTACHMENT_PATH, ERROR_URL, SPIKE_ORIGIN, TRUSTED_ORIGIN_ARGUMENT, externalHTTPSURL, isAllowedFrameNavigation, isAttachmentDocumentURL, isTrustedSender, isTrustedURL,
   loginNavigationDoor, spikeResource,
 } from "./security";
 
@@ -251,6 +251,15 @@ function registerIPC(
     const current = documentGuard(event, false);
     if (!current() || !reloadClient) throw new Error("Reload context unavailable");
     return reloadClient();
+  });
+  handle(IPC.openPdfInBrowser, 1, async ([attachmentId], event) => {
+    const current = documentGuard(event, true);
+    if (config.spike || !isAttachmentId(attachmentId) || !current() || !foreground() || event.sender.isLoadingMainFrame()) {
+      throw new Error("PDF browser context unavailable");
+    }
+    // The browser authorizes the attachment with its own session. Never send Electron credentials.
+    const url = new URL(`${ATTACHMENT_PATH}${attachmentId}`, config.trustedOrigin);
+    try { await shell.openExternal(url.href); return true; } catch { return false; }
   });
   handle(UPDATE_IPC.getState, 0, () => updates.getState());
   for (const action of ["check", "download", "install", "openRelease"] satisfies Array<keyof typeof UPDATE_IPC>) {
@@ -481,7 +490,8 @@ function installWindowPolicy(
   contents.on("will-attach-webview", (event) => event.preventDefault());
   contents.on("content-bounds-updated", (event) => event.preventDefault());
   contents.on("will-frame-navigate", (details) => {
-    if (interceptLoginNavigation(window, config, details.url, details.isMainFrame)) {
+    if ((details.isMainFrame && isAttachmentDocumentURL(details.url, config.trustedOrigin)) ||
+        interceptLoginNavigation(window, config, details.url, details.isMainFrame)) {
       details.preventDefault();
       return;
     }
@@ -491,7 +501,8 @@ function installWindowPolicy(
     }
   });
   contents.on("will-redirect", (details) => {
-    if (interceptLoginNavigation(window, config, details.url, details.isMainFrame)) {
+    if ((details.isMainFrame && isAttachmentDocumentURL(details.url, config.trustedOrigin)) ||
+        interceptLoginNavigation(window, config, details.url, details.isMainFrame)) {
       details.preventDefault();
       return;
     }
@@ -507,7 +518,7 @@ function installWindowPolicy(
     }
   });
   contents.setWindowOpenHandler((details) => {
-    if (details.postBody) return { action: "deny" };
+    if (details.postBody || isAttachmentDocumentURL(details.url, config.trustedOrigin)) return { action: "deny" };
     if (contents.mainFrame.origin === config.trustedOrigin && interceptLoginNavigation(window, config, details.url, true)) return { action: "deny" };
     if (isTrustedURL(details.url, config.trustedOrigin)) {
       setImmediate(() => { if (!window.isDestroyed()) void window.loadURL(details.url).catch((error: unknown) => {

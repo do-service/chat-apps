@@ -15,6 +15,7 @@ export const IPC = {
   dismissNotifications: "chat-desktop:v1:dismiss-notifications",
   setBadge: "chat-desktop:v1:set-badge",
   reloadClient: "chat-desktop:v1:reload-client",
+  openPdfInBrowser: "chat-desktop:v1:open-pdf-in-browser",
   ready: "chat-desktop:v1:ready",
   event: "chat-desktop:v1:event",
 } as const;
@@ -85,9 +86,14 @@ export type DesktopBridge = {
   dismissNotifications?(selector: NotificationDismissal): Promise<void>;
   setBadge(count: number): Promise<void>;
   reloadClient?(): Promise<void>;
+  openPdfInBrowser?(attachmentId: string): Promise<boolean>;
   ready(): Promise<void>;
   onEvent(listener: (event: DesktopEvent) => void): () => void;
 };
+
+export function isAttachmentId(value: unknown): value is string {
+  return typeof value === "string" && value.length === 36 && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
+}
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

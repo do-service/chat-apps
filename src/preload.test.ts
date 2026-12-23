@@ -44,6 +44,19 @@ test("preload exposes optional reload with exact zero-argument IPC and no second
   assert.equal(f.calls.length, 1);
 });
 
+test("preload PDF opening accepts exactly one attachment UUID, never a URL", async () => {
+  const f = fixture(true, "https://chat.example", true);
+  assert.ok(contract.isRecord(f.bridge));
+  const open = f.bridge.openPdfInBrowser;
+  assert.equal(typeof open, "function");
+  assert.ok(typeof open === "function");
+  const value = "b4bf0886-06c4-4ec6-afaa-ef932d46f159";
+  await assert.rejects(async () => open(`https://chat.example/api/attachments/${value}`));
+  await assert.rejects(async () => open(value, true));
+  assert.equal(await open(value), true);
+  assert.deepEqual(f.calls, [{ channel: "chat-desktop:v1:open-pdf-in-browser", value }]);
+});
+
 test("preload exposes additive dismiss operation with strict validation before IPC", async () => {
   const f = fixture();
   assert.ok(contract.isRecord(f.bridge));

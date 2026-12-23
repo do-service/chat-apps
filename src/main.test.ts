@@ -343,7 +343,7 @@ async function fixture(cold = false, options: { proxy?: proxySettings.ProxySetti
   runInNewContext(source, {
     require: (name: string) => { if (!(name in modules)) throw new Error(`Unexpected module ${name}`); return modules[name]; },
     __dirname: "/unused-test-bundle", process: { platform: options.platform ?? "darwin", argv: [], env: { ...(options.environmentURL === undefined ? {} : { DESKTOP_APP_URL: options.environmentURL }), ...(options.appImage === undefined ? {} : { APPIMAGE: options.appImage }) } },
-    console: { info() {}, error() {} }, Buffer, AbortController, setImmediate,
+    console: { info() {}, error() {} }, Buffer, AbortController, URL, setImmediate,
     setTimeout: (callback: () => void, delay?: number) => {
       if (options.captureBadgeTimers && (delay === 1000 || delay === 3000)) {
         badgeRefreshes.push(callback); return { unref() {} };
@@ -363,7 +363,7 @@ async function fixture(cold = false, options: { proxy?: proxySettings.ProxySetti
     setState: (value: WindowState) => { state = value; },
     getState: () => state,
     click: () => { assert.ok(callbacks); callbacks.click(); },
-    contents, frame, osCalls, notificationCalls, applicationMenus, trayMenus, createdNotifications,
+    contents, frame, ses, osCalls, notificationCalls, applicationMenus, trayMenus, createdNotifications,
     badgeCalls, overlayCalls, bitmapCalls, startupCalls, windowOptions, images, trayImages, messages, externalPrompts,
     setOverlayFails: (value: boolean) => { overlayFails = value; },
     updateCalls, serverCalls, serverPrompts, reloadPrompts, reloadCalls, loads, routeCalls, updaterRoutes, proxyPrompts,
@@ -591,6 +591,55 @@ test("late native updater consent cannot survive navigation, account change, hid
       finish(true); await pending; assert.equal(f.updateCalls.includes("install"), false);
     } finally { f.stop(); }
   }
+});
+
+test("PDF browser action sends only the canonical attachment URL to the OS without replacing Chat", async () => {
+  const f = await fixture(false, { spike: false });
+  const id = "b4bf0886-06c4-4ec6-afaa-ef932d46f159";
+  const url = `${origin}/api/attachments/${id}`;
+  const open = async (...args: unknown[]) => f.invoke("chat-desktop:v1:open-pdf-in-browser", ...args);
+  try {
+    f.setState({ focused: true, visible: true, minimized: false });
+    f.invoke(contract.IPC.setAccount, "alice");
+    f.invoke(contract.IPC.ready);
+    const loads = [...f.loads];
+    for (const invalid of [null, url, `${id}?download`, `${id}#page=1`, `${id}\n`]) await assert.rejects(() => open(invalid));
+    await assert.rejects(() => open(id, url));
+    f.setFrameParent({});
+    await assert.rejects(() => open(id), /sender rejected/);
+    f.setFrameParent(null);
+    f.setLoading(true);
+    await assert.rejects(() => open(id));
+    f.setLoading(false);
+    assert.deepEqual(f.notificationCalls.filter((value) => value.startsWith("https:")), []);
+    assert.equal(await open(id), true);
+    assert.deepEqual(f.notificationCalls.filter((value) => value.startsWith("https:")), [url]);
+    assert.deepEqual(f.loads, loads);
+  } finally { f.stop(); }
+});
+
+test("attachment document links cannot replace the main window, but explicit downloads are retained", async () => {
+  const f = await fixture(false, { spike: false });
+  try {
+    const url = `${origin}/api/attachments/b4bf0886-06c4-4ec6-afaa-ef932d46f159`;
+    const loads = [...f.loads];
+    assert.deepEqual(structuredClone(f.popup(`${url}#page=1`)), { action: "deny" });
+    for (const event of ["will-frame-navigate", "will-redirect"]) {
+      let prevented = false;
+      f.contents.emit(event, { url, isMainFrame: true, preventDefault: () => { prevented = true; } });
+      assert.equal(prevented, true, event);
+    }
+    let prevented = false;
+    let saveDialog = false;
+    f.ses.emit("will-download", { preventDefault: () => { prevented = true; } }, {
+      getInitiatorOrigin: () => origin, getURL: () => url, getURLChain: () => [url],
+      setSaveDialogOptions: () => { saveDialog = true; }, once: () => {},
+    }, f.contents, f.frame);
+    assert.equal(prevented, false);
+    assert.equal(saveDialog, true);
+    await settle();
+    assert.deepEqual(f.loads, loads);
+  } finally { f.stop(); }
 });
 
 test("external HTTPS link uses the custom dialog and opens only the original confirmed URL", async () => {

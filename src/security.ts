@@ -41,6 +41,18 @@ export function isAllowedFrameNavigation(value: string, trustedOrigin: string, i
   return (isMainFrame && value === ERROR_URL) || isTrustedURL(value, trustedOrigin);
 }
 
+export const ATTACHMENT_PATH = "/api/attachments/";
+
+export function isAttachmentDocumentURL(value: string, trustedOrigin: string): boolean {
+  const url = parseURL(value);
+  if (url?.protocol !== "https:" || url.origin !== trustedOrigin) return false;
+  // Attachment URLs are for subresource requests and downloads, not for the Chat document.
+  try {
+    const path = decodeURIComponent(url.pathname);
+    return path.startsWith(ATTACHMENT_PATH) && /^[^/]+\/?$/.test(path.slice(ATTACHMENT_PATH.length));
+  } catch { return false; }
+}
+
 export function trustedOriginFromArguments(args: string[]): string | null {
   const values = args.filter((arg) => arg.startsWith(TRUSTED_ORIGIN_ARGUMENT));
   if (values.length !== 1) return null;

@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import {
-  BRIDGE_VERSION, IPC, isAuthState, isBadgeCount, isIdentifier, isLoginRequest, isNativeNotificationPermission, isNotificationDismissal, isNotificationKey, isNotificationRequest,
+  BRIDGE_VERSION, IPC, isAttachmentId, isAuthState, isBadgeCount, isIdentifier, isLoginRequest, isNativeNotificationPermission, isNotificationDismissal, isNotificationKey, isNotificationRequest,
   type DesktopBridge,
 } from "./contract";
 import {
@@ -72,6 +72,12 @@ if (process.isMainFrame && window.top === window && trustedOrigin
     async reloadClient(...args: unknown[]) {
       if (args.length !== 0) throw new Error("Invalid reload arguments");
       await ipcRenderer.invoke(IPC.reloadClient);
+    },
+    async openPdfInBrowser(...args: unknown[]) {
+      if (args.length !== 1 || !isAttachmentId(args[0])) throw new Error("Invalid attachment identifier");
+      const result: unknown = await ipcRenderer.invoke(IPC.openPdfInBrowser, args[0]);
+      if (typeof result !== "boolean") throw new Error("Invalid browser open result");
+      return result;
     },
     async ready() { await ipcRenderer.invoke(IPC.ready); },
     onEvent(listener) {
