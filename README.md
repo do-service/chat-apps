@@ -9,22 +9,22 @@
 - В [app-config.json](<app-config.json>) задан default origin `https://chat.krista.ru`. Локальный host picker позволяет выбрать сервер; сохранённый выбор имеет приоритет над default. Оболочка использует текущую развёрнутую версию выбранного сайта.
 - Desktop bridge поддерживает выборочное снятие уведомлений и явное macOS-согласие на native notifications. Для полного сценария нужны **обе поставки**: новая оболочка с native addon и совместимый развёрнутый frontend-адаптер. Этот репозиторий не содержит и не развёртывает сайт; состав desktop-сборки не доказывает версию remote frontend или end-to-end результат.
 - Локальный `--spike` — диагностика уведомлений и lifecycle с искусственными событиями, не offline-версия Chat и не проверка реальных сообщений.
-- Версия preview — `0.1.1-preview.7`. Сохраняются существующие имя `Chat Desktop Spike`, npm package `chat-desktop-spike`, app ID `ru.exz-vps.chat.desktop.spike` и профиль/session partition. Обновление не сбрасывает сохранённые предпочтения пользователя.
+- Версия preview — `0.1.1-preview.8`. Сохраняются существующие имя `Chat Desktop Spike`, npm package `chat-desktop-spike`, app ID `ru.exz-vps.chat.desktop.spike` и профиль/session partition. Обновление не сбрасывает сохранённые предпочтения пользователя.
 - Публичная доступность репозитория не выдаёт open-source лицензию. В [package.json](<package.json>) остаются `license: UNLICENSED` и `private: true`; последнее запрещает случайную npm-публикацию, а не определяет видимость репозитория.
 
-## Preview и загрузки — preview.7
+## Preview и загрузки — preview.8
 
-**`v0.1.1-preview.7`** — тестовая версия для Windows x64, macOS arm64/x64 и Linux x64. Вложения больше не заменяют главное окно Chat. На совместимом развёрнутом сайте PDF открывается в предпросмотре, а кнопка «Посмотреть в браузере» передаёт адрес вложения системному браузеру, не передавая сессию Desktop. Для приватных файлов в браузере нужен отдельный вход. Установщик не включает frontend сайта. Сохраняются локальные настройки прокси, выбор сервера, updater и цветные иконки.
+**`v0.1.1-preview.8`** — тестовая версия для Windows x64, macOS arm64/x64 и Linux x64. В меню приложения и трея добавлен пункт «Запускать при входе в систему». По умолчанию он выключен. После включения Chat при входе в систему открывает обычное окно. На macOS при необходимости подтвердите разрешение в системных настройках. На Linux используется установленный путь к AppImage: после перемещения файла включите автозапуск заново из новой копии; путь не должен содержать `=` или `%`.
 
-Ссылки начинают работать после публикации на [странице preview.7](https://github.com/do-service/chat-apps/releases/tag/v0.1.1-preview.7); `/releases/latest` не является адресом preview. Предыдущий публичный Desktop prerelease — [v0.1.1-preview.4](https://github.com/do-service/chat-apps/releases/tag/v0.1.1-preview.4). Preview.5 и preview.6 остались черновиками. Клиенты без рабочего встроенного updater требуют ручной установки новой оболочки.
+Ссылки начинают работать после публикации на [странице preview.8](https://github.com/do-service/chat-apps/releases/tag/v0.1.1-preview.8); `/releases/latest` не является адресом preview. Предыдущий публичный Desktop prerelease — [v0.1.1-preview.7](https://github.com/do-service/chat-apps/releases/tag/v0.1.1-preview.7). Клиенты без рабочего встроенного updater требуют ручной установки новой оболочки.
 
-| Платформа | Установщик preview.7 |
+| Платформа | Установщик preview.8 |
 | --- | --- |
-| Windows x64 | [NSIS .exe](https://github.com/do-service/chat-apps/releases/download/v0.1.1-preview.7/chat-desktop-spike-0.1.1-preview.7-win-x64.exe) |
-| macOS Apple Silicon | [DMG arm64](https://github.com/do-service/chat-apps/releases/download/v0.1.1-preview.7/chat-desktop-spike-0.1.1-preview.7-mac-arm64.dmg) |
-| macOS Intel | [DMG x64](https://github.com/do-service/chat-apps/releases/download/v0.1.1-preview.7/chat-desktop-spike-0.1.1-preview.7-mac-x64.dmg) |
-| Linux x64 | [AppImage x86_64](https://github.com/do-service/chat-apps/releases/download/v0.1.1-preview.7/chat-desktop-spike-0.1.1-preview.7-linux-x86_64.AppImage) |
-| Контрольные суммы | [SHA256SUMS.txt — четыре установщика и метаданные обновления](https://github.com/do-service/chat-apps/releases/download/v0.1.1-preview.7/SHA256SUMS.txt) |
+| Windows x64 | [NSIS .exe](https://github.com/do-service/chat-apps/releases/download/v0.1.1-preview.8/chat-desktop-spike-0.1.1-preview.8-win-x64.exe) |
+| macOS Apple Silicon | [DMG arm64](https://github.com/do-service/chat-apps/releases/download/v0.1.1-preview.8/chat-desktop-spike-0.1.1-preview.8-mac-arm64.dmg) |
+| macOS Intel | [DMG x64](https://github.com/do-service/chat-apps/releases/download/v0.1.1-preview.8/chat-desktop-spike-0.1.1-preview.8-mac-x64.dmg) |
+| Linux x64 | [AppImage x86_64](https://github.com/do-service/chat-apps/releases/download/v0.1.1-preview.8/chat-desktop-spike-0.1.1-preview.8-linux-x86_64.AppImage) |
+| Контрольные суммы | [SHA256SUMS.txt — четыре установщика и метаданные обновления](https://github.com/do-service/chat-apps/releases/download/v0.1.1-preview.8/SHA256SUMS.txt) |
 
 Сверьте SHA-256 до установки. Windows preview остаётся unsigned, без доверенной подписи; macOS использует ad-hoc signing, **без Developer ID и notarization**. Возможны SmartScreen/Gatekeeper warnings или отказ запуска. Не отключайте защиты ОС ради запуска; зафиксируйте отказ как ограничение. Linux updater допускается только для установленного writable AppImage; его N→N+1 приёмка ещё не проведена. Unsigned Windows остаётся external/manual fallback без trusted publisher; signature verification не отключается. macOS обновляется только внешним DMG нужной архитектуры, без ZIP/updater metadata.
 
@@ -37,6 +37,7 @@
 
 ### Что сохраняется из предыдущих preview
 
+- PDF открывается в предпросмотре на совместимом сайте, а «Посмотреть в браузере» открывает системный браузер без переноса сессии Desktop. Установщики не содержат frontend сайта.
 - Новый выразительный (expressive) локальный диалог подтверждения внешнего HTTPS popup: отдельное модальное окно, светлая/тёмная тема ОС, видимые host и полный URL, безопасный фокус на «Отмена» и прокрутка длинного адреса с клавиатуры. Отмена или потеря актуального окна/документа/account не открывает браузер. Подробности — ниже; установленная OS-приёмка ещё не выполнена.
 - Linux получает canonical PNG для главного окна и согласованное имя desktop entry `ru.exz-vps.chat.desktop.spike.desktop`. Badge через LauncherEntry — **best effort**, только при поддержке окружения и совпадающем установленном desktop entry; старые закреплённые launcher-ярлыки могут не обновиться.
 - Сохраняются выпущенные в preview.1 macOS `Cmd+M`/`Cmd+H` и coordinator notification permission: совместное passive-чтение и отдельный explicit request без ослабления проверок актуальности. Это не обещание первого OS prompt, повторного onboarding или показа уведомления.
@@ -164,7 +165,7 @@ npm run package:linux     # Linux: AppImage x64
 npm run package:dir       # распакованное приложение текущей ОС
 ```
 
-Результат появляется в `release`. Базовое имя: `chat-desktop-spike-0.1.1-preview.6-<os>-<arch>.<ext>` (Linux x64 расширяется packager-ом как `x86_64`). Для публичного распространения эти команды сами по себе недостаточны: нужны отдельные решения о signing, notarization и установленная OS-приёмка.
+Результат появляется в `release`. Базовое имя: `chat-desktop-spike-0.1.1-preview.8-<os>-<arch>.<ext>` (Linux x64 расширяется packager-ом как `x86_64`). Для production-распространения эти команды сами по себе недостаточны: нужны отдельные решения о signing, notarization и установленная OS-приёмка.
 
 [Desktop CI](<.github/workflows/desktop.yml>) предназначен для тестовых native-сборок на стандартных hosted runners:
 

@@ -70,6 +70,93 @@ test("damaged settings or a failed proxy setup cannot load chat via default netw
     } finally { f.stop(); }
   }
 });
+
+const autostartLabel = "Запускать при входе в систему";
+
+for (const platform of ["darwin", "win32", "linux"]) {
+  test(`installed ${platform} only changes autostart from the native menus and syncs their checkboxes`, async () => {
+    const f = await fixture(false, { spike: false, platform, packaged: true, appImage: "/Apps/Chat.AppImage" });
+    try {
+      const menu = f.applicationMenus[0]?.[0]?.submenu;
+      assert.ok(Array.isArray(menu));
+      const appItem = menu.find((item) => item.label === autostartLabel);
+      const trayItem = f.trayMenus[0]?.find((item) => item.label === autostartLabel);
+      assert.equal(appItem?.type, "checkbox");
+      assert.equal(trayItem?.checked, false);
+      assert.deepEqual(f.loginWrites, []);
+      assert.ok(trayItem?.click && appItem?.click);
+      trayItem.checked = true;
+      Reflect.apply(trayItem.click, undefined, [trayItem]);
+      assert.equal(appItem.checked, true);
+      appItem.checked = false;
+      Reflect.apply(appItem.click, undefined, [appItem]);
+      assert.equal(trayItem.checked, false);
+      assert.deepEqual(f.loginWrites, platform === "win32" ? [
+        { openAtLogin: true, enabled: true, name: contract.APP_ID },
+        { openAtLogin: false, enabled: false, name: contract.APP_ID },
+      ] : platform === "darwin" ? [{ openAtLogin: true }, { openAtLogin: false }] : [true, false]);
+      assert.deepEqual(f.messages, []);
+      assert.equal(f.serverCalls.includes("relaunch"), false);
+    } finally { f.stop(); }
+  });
+}
+
+test("an ignored or failed OS write restores the checkbox and reports a safe error", async () => {
+  for (const loginFailure of ["ignored", "throw"] as const) {
+    const f = await fixture(false, { spike: false, packaged: true, platform: "win32", loginFailure });
+    try {
+      const item = f.trayMenus[0]?.find((item) => item.label === autostartLabel);
+      assert.ok(item?.click);
+      assert.equal(item.checked, false);
+      item.checked = true;
+      Reflect.apply(item.click, undefined, [item]);
+      assert.equal(item.checked, false);
+      assert.equal(f.messages.length, 1);
+      assert.match(f.messages[0]?.message ?? "", /автозапуск/i);
+      assert.doesNotMatch(f.messages[0]?.message ?? "", /private/);
+    } finally { f.stop(); }
+  }
+});
+
+test("macOS approval pending is shown and the login item can still be removed", async () => {
+  const f = await fixture(false, { spike: false, packaged: true, loginFailure: "approval" });
+  try {
+    const item = f.trayMenus[0]?.find((item) => item.label === autostartLabel);
+    assert.ok(item?.click);
+    item.checked = true;
+    Reflect.apply(item.click, undefined, [item]);
+    assert.equal(item.checked, true);
+    assert.match(f.messages[0]?.message ?? "", /разрешите/i);
+    item.checked = false;
+    Reflect.apply(item.click, undefined, [item]);
+    assert.equal(item.checked, false);
+    assert.deepEqual(f.loginWrites, [{ openAtLogin: true }, { openAtLogin: false }]);
+  } finally { f.stop(); }
+});
+
+test("returning to the desktop window reflects a system autostart change without writing it back", async () => {
+  const f = await fixture(false, { spike: false, packaged: true, platform: "win32" });
+  try {
+    const item = f.trayMenus[0]?.find((entry) => entry.label === autostartLabel);
+    assert.ok(item);
+    f.setSystemAutostart(true);
+    assert.equal(item.checked, true);
+    f.setSystemAutostart(false);
+    assert.equal(item.checked, false);
+    assert.deepEqual(f.loginWrites, []);
+  } finally { f.stop(); }
+});
+
+test("autostart is absent in diagnostic, dev and unsupported Linux launch modes", async () => {
+  for (const options of [{ spike: true, packaged: true }, { spike: false }, { spike: false, packaged: true, platform: "linux" }]) {
+    const f = await fixture(false, options);
+    try {
+      assert.ok(f.trayMenus[0]);
+      assert.equal(f.trayMenus[0].some((item) => item.label === autostartLabel), false);
+      assert.deepEqual(f.loginWrites, []);
+    } finally { f.stop(); }
+  }
+});
 const compiled = spawnSync(process.execPath, ["--input-type=module", "-e",
   'import { transformSync } from "esbuild"; import { readFileSync } from "node:fs"; process.stdout.write(transformSync(readFileSync("src/main.ts", "utf8"), { loader: "ts", format: "cjs", target: "node24" }).code);',
 ], { encoding: "utf8" });
@@ -82,7 +169,7 @@ type PermissionDetails = Record<string, unknown>;
 type RequestHandler = (contents: unknown, permission: string, callback: (allowed: boolean) => void, details: unknown) => void;
 type CheckHandler = (contents: unknown, permission: string, requestingOrigin: string, details: unknown) => boolean;
 
-async function fixture(cold = false, options: { proxy?: proxySettings.ProxySettings; proxyReadFails?: boolean; proxySetupFails?: boolean; firstRunProxy?: proxySettings.ProxySettings; savedServer?: string | null; serverChoice?: string | null; serverWriteFails?: boolean; serverReadFails?: boolean; relaunchFails?: boolean; environmentURL?: string; updates?: boolean; spike?: boolean; platform?: string; status?: MediaStatus; cameraStatus?: MediaStatus; notificationPermission?: string; realNotificationPermission?: boolean; badgeResult?: boolean; appImage?: string; captureBadgeTimers?: boolean } = {}) {
+async function fixture(cold = false, options: { proxy?: proxySettings.ProxySettings; proxyReadFails?: boolean; proxySetupFails?: boolean; firstRunProxy?: proxySettings.ProxySettings; savedServer?: string | null; serverChoice?: string | null; serverWriteFails?: boolean; serverReadFails?: boolean; relaunchFails?: boolean; environmentURL?: string; updates?: boolean; spike?: boolean; platform?: string; status?: MediaStatus; cameraStatus?: MediaStatus; notificationPermission?: string; realNotificationPermission?: boolean; badgeResult?: boolean; appImage?: string; captureBadgeTimers?: boolean; packaged?: boolean; loginFailure?: "ignored" | "throw" | "approval" } = {}) {
   const integrationPorts: LinuxDesktopIntegrationPort[] = [];
   const integrationCalls: boolean[] = [];
   const badgeRefreshes: (() => void)[] = [];
@@ -114,11 +201,27 @@ async function fixture(cold = false, options: { proxy?: proxySettings.ProxySetti
   };
   const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
   const power = new EventEmitter();
+  const loginWrites: (Electron.Settings | boolean)[] = [];
+  let loginEnabled = false;
   const app = Object.assign(new EventEmitter(), {
     setName() {}, setPath() {}, setAppUserModelId() {}, enableSandbox() {},
     setDesktopName: (name: string) => { startupCalls.push(`desktop-name:${name}`); },
     getPath: () => "/unused-test-profile", getVersion: () => "0.1.0", requestSingleInstanceLock: () => true,
     whenReady: async () => { startupCalls.push("when-ready"); },
+    isPackaged: options.packaged ?? false,
+    getLoginItemSettings: () => ({
+      openAtLogin: loginEnabled && options.loginFailure !== "approval",
+      status: !loginEnabled ? "not-registered" : options.loginFailure === "approval" ? "requires-approval" : "enabled",
+      launchItems: [
+        { name: contract.APP_ID, scope: "user", args: [], enabled: loginEnabled },
+        { name: "other-app", scope: "user", args: [], enabled: true },
+      ],
+    }),
+    setLoginItemSettings: (settings: Electron.Settings) => {
+      loginWrites.push(structuredClone(settings));
+      if (options.loginFailure === "throw") throw new Error("private OS details");
+      if (options.loginFailure !== "ignored") loginEnabled = settings.openAtLogin === true;
+    },
     setBadgeCount: (count: number) => { badgeCalls.push(count); return options.badgeResult ?? true; },
     relaunch() { serverCalls.push("relaunch"); if (options.relaunchFails) throw new Error("private-path"); }, quit() { serverCalls.push("quit"); }, exit() {},
   });
@@ -163,6 +266,14 @@ async function fixture(cold = false, options: { proxy?: proxySettings.ProxySetti
   let reloadAnswer: () => Promise<number> = async () => 1;
   const applicationMenus: MenuItemConstructorOptions[][] = [];
   const trayMenus: MenuItemConstructorOptions[][] = [];
+  const buildMenu = (template: MenuItemConstructorOptions[]) => {
+    const items = template.map((item): MenuItemConstructorOptions => ({ ...item,
+      ...(Array.isArray(item.submenu) ? { submenu: buildMenu(item.submenu).items } : {}),
+    }));
+    const flat = (entries: MenuItemConstructorOptions[]): MenuItemConstructorOptions[] => entries.flatMap((item) =>
+      [item, ...(Array.isArray(item.submenu) ? flat(item.submenu) : [])]);
+    return { items, getMenuItemById: (id: string) => flat(items).find((item) => item.id === id) };
+  };
   const frame = { origin, url: `${origin}/`, get parent() { return frameParent; }, isDestroyed: () => frameDestroyed,
     send: (_channel: string, event: DesktopEvent) => { events.push(structuredClone(event)); } };
   let windowOpen: ((details: Electron.HandlerDetails) => Electron.WindowOpenHandlerResponse) | undefined;
@@ -242,7 +353,7 @@ async function fixture(cold = false, options: { proxy?: proxySettings.ProxySetti
     electron: {
       app, BrowserWindow: Window, ipcMain: { handle: (channel: string, handler: (event: unknown, ...args: unknown[]) => unknown) => handlers.set(channel, handler) },
       Menu: {
-        buildFromTemplate: (items: MenuItemConstructorOptions[]) => ({ items }),
+        buildFromTemplate: buildMenu,
         setApplicationMenu: (menu: { items: MenuItemConstructorOptions[] }) => { applicationMenus.push(menu.items); },
       },
       systemPreferences: {
@@ -312,6 +423,10 @@ async function fixture(cold = false, options: { proxy?: proxySettings.ProxySetti
       integrationPorts.push(port);
       return async (manual = false) => { integrationCalls.push(manual); };
     } },
+    "./linux-desktop-entry": { createLinuxAutostart: () => ({
+      read: () => loginEnabled,
+      write: (enabled: boolean) => { loginWrites.push(enabled); loginEnabled = enabled; },
+    }) },
     "./contract": contract, "./security": security, "./lifecycle": lifecycle, "./media-permissions": mediaPermissions, "./notifications": notifications,
     "./updates": updates, "./update-ipc": updateIPC, "./taskbar-badge": taskbarBadge,
     "./electron-updates": { createElectronUpdatePort: (_config: unknown, _os: unknown, _owner: unknown, routes: unknown) => {
@@ -367,7 +482,8 @@ async function fixture(cold = false, options: { proxy?: proxySettings.ProxySetti
     badgeCalls, overlayCalls, bitmapCalls, startupCalls, windowOptions, images, trayImages, messages, externalPrompts,
     setOverlayFails: (value: boolean) => { overlayFails = value; },
     updateCalls, serverCalls, serverPrompts, reloadPrompts, reloadCalls, loads, routeCalls, updaterRoutes, proxyPrompts,
-    integrationPorts, integrationCalls, integrationPrompts, badgeRefreshes,
+    integrationPorts, integrationCalls, integrationPrompts, badgeRefreshes, loginWrites,
+    setSystemAutostart: (enabled: boolean) => { loginEnabled = enabled; app.emit("browser-window-focus"); },
     setIntegrationAnswer: (value: typeof integrationAnswer) => { integrationAnswer = value; },
     setReloadAnswer: (answer: typeof reloadAnswer) => { reloadAnswer = answer; },
     setLoading: (value: boolean) => { loading = value; },
@@ -777,7 +893,8 @@ test("Linux AppImage offers explicit integration after ready and shares app/tray
     f.windowEvent("ready-to-show"); await settle();
     assert.deepEqual(f.integrationCalls, [false]);
     const action = f.trayMenus[0]?.find((item) => item.label === "Добавить в меню приложений…"); assert.ok(action?.click);
-    assert.ok(f.applicationMenus[0]?.some((item) => Array.isArray(item.submenu) && item.submenu.includes(action)));
+    assert.ok(f.applicationMenus[0]?.some((item) => Array.isArray(item.submenu) &&
+      item.submenu.some((menuItem) => menuItem.label === action.label && menuItem.click === action.click)));
     Reflect.apply(action.click, undefined, []); await settle();
     assert.deepEqual(f.integrationCalls, [false, true]);
     const description = { desktopPath: "/home/test/.local/share/applications/chat.desktop", iconPath: "/profile/icon.png",

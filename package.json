@@ -1,6 +1,6 @@
 {
   "name": "chat-desktop-spike",
-  "version": "0.1.1-preview.7",
+  "version": "0.1.1-preview.8",
   "private": true,
   "description": "Isolated remote-site desktop notification acceptance spike",
   "author": "Chat",

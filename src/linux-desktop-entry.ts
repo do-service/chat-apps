@@ -1,5 +1,5 @@
 import {
-  closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync,
+  accessSync, closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync,
   realpathSync, renameSync, unlinkSync, writeSync, type Stats,
 } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -182,4 +182,79 @@ export async function ensureLinuxDesktopEntry(
   if (!currentIcon) writeFile(iconPath, approved.icon, null);
   writeFile(desktopPath, Buffer.from(approved.entry), approved.previous);
   return "registered";
+}
+
+const AUTOSTART_HEADER = "[Desktop Entry]\nX-Chat-Autostart=1\nType=Application\nName=Chat Desktop Spike\n";
+
+function autostartEntry(appImage: string, enabled: boolean): Buffer {
+  return Buffer.from(`${AUTOSTART_HEADER}Exec=${executable(appImage)}\nTryExec=${value(appImage)}\nTerminal=false\nHidden=${!enabled}\n`);
+}
+
+function autostartAppImage(path: string): string {
+  const image = absolutePath(path);
+  // '=' is forbidden in Exec's program name; some launchers look up the program before expanding '%%'.
+  if (/[=%]/u.test(image)) throw new Error("Unsupported AppImage executable path");
+  return image;
+}
+
+function readAutostartEntry(entry: Buffer): { enabled: boolean; image: string } {
+  const foreign = () => new Error("Refusing to change a foreign autostart entry");
+  const [section, ...lines] = entry.toString("utf8").split(/\r?\n/u);
+  if (section !== "[Desktop Entry]") throw foreign();
+  const fields = new Map<string, string>();
+  for (const line of lines) {
+    if (!line.trim() || line.startsWith("#")) continue;
+    const match = /^(X-Chat-Autostart|Type|Name|Exec|TryExec|Terminal|Hidden|X-GNOME-Autostart-enabled)=(.*)$/u.exec(line);
+    if (!match || fields.has(match[1])) throw foreign();
+    fields.set(match[1], match[2]);
+  }
+  const tryExec = fields.get("TryExec");
+  const hidden = fields.get("Hidden") ?? "false";
+  const gnome = fields.get("X-GNOME-Autostart-enabled") ?? "true";
+  if (!tryExec || fields.get("X-Chat-Autostart") !== "1" || fields.get("Type") !== "Application"
+    || fields.get("Name") !== "Chat Desktop Spike" || fields.get("Terminal") !== "false"
+    || !["true", "false"].includes(hidden) || !["true", "false"].includes(gnome)) throw foreign();
+  const image = autostartAppImage(tryExec.replace(/\\(s|\\)/gu, (_, char: string) => char === "s" ? " " : "\\"));
+  // Desktop settings can reorder keys or omit Hidden; still require an owned, argument-free command.
+  if (fields.get("Exec") !== executable(image)) throw foreign();
+  return { image, enabled: hidden === "false" && gnome === "true" };
+}
+
+function isExecutableImage(path: string): boolean {
+  if (!stat(path)?.isFile()) return false;
+  try { accessSync(path, constants.X_OK); return true; }
+  catch (error) {
+    if (missing(error) || (error instanceof Error && "code" in error && error.code === "EACCES")) return false;
+    throw error;
+  }
+}
+
+/** Uses the portable AppImage, not the mounted Electron executable. Only write after a native menu click. */
+export function createLinuxAutostart({ appImage, xdgConfigHome, homeDirectory }: {
+  appImage: string; xdgConfigHome?: string; homeDirectory: string;
+}): { read(): boolean; write(enabled: boolean): void } {
+  const inspect = () => {
+    const config = xdgConfigHome && isAbsolute(xdgConfigHome) ? absolutePath(xdgConfigHome) : join(absolutePath(homeDirectory), ".config");
+    const directory = join(config, "autostart");
+    const path = join(directory, `${APP_ID}-autostart.desktop`);
+    safeDirectories(directory, false);
+    const previous = regularFile(path, 32 * 1024);
+    return { path, directory, previous, registration: previous ? readAutostartEntry(previous) : null };
+  };
+  return {
+    read() {
+      const { registration } = inspect();
+      return Boolean(registration?.enabled && isExecutableImage(registration.image));
+    },
+    write(enabled) {
+      const { path, directory, previous, registration } = inspect();
+      if (!enabled && !registration?.enabled) return;
+      const image = enabled ? autostartAppImage(appImage) : registration?.image;
+      if (!image || (enabled && !isExecutableImage(image))) throw new Error("Autostart requires an executable AppImage");
+      const entry = autostartEntry(image, enabled);
+      if (previous?.equals(entry)) return;
+      safeDirectories(directory, true);
+      writeFile(path, entry, previous);
+    },
+  };
 }

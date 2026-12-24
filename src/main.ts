@@ -1,6 +1,6 @@
 import {
   app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, powerMonitor, protocol, session, shell, systemPreferences, Tray,
-  type IpcMainInvokeEvent, type MenuItemConstructorOptions, type Session,
+  type IpcMainInvokeEvent, type MenuItem, type MenuItemConstructorOptions, type Session,
 } from "electron";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -25,6 +25,7 @@ import { confirmExternalLink } from "./external-link-dialog";
 import { UpdateService, UPDATE_INTERVAL } from "./updates";
 import { createElectronUpdatePort } from "./electron-updates";
 import { renderBadgeBitmap } from "./taskbar-badge";
+import { createLinuxAutostart } from "./linux-desktop-entry";
 import { createLinuxDesktopIntegration } from "./linux-desktop-integration";
 import { UPDATE_IPC } from "./update-ipc";
 import {
@@ -617,7 +618,62 @@ async function showErrorPage(window: BrowserWindow): Promise<void> {
   }
 }
 
+type AutostartState = "disabled" | "enabled" | "requires-approval";
+function desktopAutostart(config: RuntimeConfiguration): { read(): AutostartState; write(enabled: boolean): void } | null {
+  if (!app.isPackaged || config.spike) return null;
+  if (process.platform === "darwin") return {
+    read: () => {
+      const state = app.getLoginItemSettings();
+      return state.status === "requires-approval" ? "requires-approval" : state.openAtLogin ? "enabled" : "disabled";
+    },
+    write: (openAtLogin) => app.setLoginItemSettings({ openAtLogin }),
+  };
+  if (process.platform === "win32") return {
+    read: () => app.getLoginItemSettings().launchItems.some((item) =>
+      item.scope === "user" && item.name === APP_ID && item.enabled && item.args.length === 0) ? "enabled" : "disabled",
+    write: (openAtLogin) => app.setLoginItemSettings({ openAtLogin, enabled: openAtLogin, name: APP_ID }),
+  };
+  if (process.platform !== "linux" || !process.env.APPIMAGE) return null;
+  const linux = createLinuxAutostart({ appImage: process.env.APPIMAGE, xdgConfigHome: process.env.XDG_CONFIG_HOME, homeDirectory: app.getPath("home") });
+  return { read: () => linux.read() ? "enabled" : "disabled", write: linux.write };
+}
+
 function installMenus(config: RuntimeConfiguration, service: NotificationService, reload: () => Promise<void>): void {
+  const autostart = desktopAutostart(config);
+  const autostartId = "desktop-autostart";
+  let trayMenu: Menu | undefined;
+  let appMenu: Menu;
+  const readAutostart = () => {
+    try { return autostart?.read(); } catch { return undefined; }
+  };
+  const syncAutostart = (state: AutostartState | undefined) => {
+    const checked = state !== undefined && state !== "disabled";
+    const appItem = appMenu.getMenuItemById(autostartId);
+    const trayItem = trayMenu?.getMenuItemById(autostartId);
+    if (appItem) appItem.checked = checked;
+    if (trayItem && trayMenu) {
+      trayItem.checked = checked;
+      // Linux tray providers require reapplying the menu after editing an item.
+      if (process.platform === "linux") tray?.setContextMenu(trayMenu);
+    }
+  };
+  const changeAutostart = (item: MenuItem) => {
+    if (!autostart || quitting) { syncAutostart(readAutostart()); return; }
+    const wanted = item.checked;
+    try {
+      autostart.write(wanted);
+      const state = autostart.read();
+      if ((state !== "disabled") !== wanted) throw new Error("OS did not apply autostart");
+      if (state === "requires-approval") {
+        dialog.showErrorBox("Автозапуск", "Разрешите запуск Chat в системных настройках macOS: «Основные → Объекты входа и расширения».");
+      }
+    } catch {
+      dialog.showErrorBox("Автозапуск", "Не удалось изменить автозапуск. Проверьте настройки запуска приложений в системе и повторите попытку.");
+    } finally {
+      syncAutostart(readAutostart());
+    }
+  };
+  const autostartState = readAutostart();
   const diagnostics = async () => {
     const state = windowState();
     await dialog.showMessageBox({
@@ -637,6 +693,8 @@ function installMenus(config: RuntimeConfiguration, service: NotificationService
     { label: "Сменить сервер…", enabled: !config.spike && process.env.DESKTOP_APP_URL === undefined,
       click: () => { void changeServer(config); } },
     ...(!config.spike ? [{ label: "Настройки прокси…", click: () => { void changeProxy(); } }] : []),
+    ...(autostart ? [{ id: autostartId, label: "Запускать при входе в систему", type: "checkbox" as const,
+      checked: autostartState !== undefined && autostartState !== "disabled", click: changeAutostart }] : []),
     ...(integrateLinuxDesktop ? [{ label: "Добавить в меню приложений…", click: () => { focusWindow(); void integrateLinuxDesktop?.(true); } }] : []),
     { label: "Диагностика фокуса и ограничений", click: () => { void diagnostics().catch(() => { diagnostic = "Диалог диагностики недоступен"; }); } },
     { label: "Тестовое уведомление (--spike)", enabled: config.spike, click: menuOperation(() => {
@@ -662,13 +720,16 @@ function installMenus(config: RuntimeConfiguration, service: NotificationService
     applicationActions.splice(-1, 0, { role: "hide", accelerator: "Command+H" }, { type: "separator" });
     applicationMenu.push({ label: "Окно", submenu: [{ role: "minimize", accelerator: "Command+M" }] });
   }
-  Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu));
+  appMenu = Menu.buildFromTemplate(applicationMenu);
+  Menu.setApplicationMenu(appMenu);
   try {
     tray = new Tray(trayIcon());
     tray.setToolTip("Chat Desktop Spike — крестик скрывает; Выход завершает");
-    tray.setContextMenu(Menu.buildFromTemplate(actions));
+    trayMenu = Menu.buildFromTemplate(actions);
+    tray.setContextMenu(trayMenu);
     tray.on("click", focusWindow);
   } catch { diagnostic = "Tray недоступен; используйте Dock/menu либо окно приложения"; }
+  if (autostart) app.on("browser-window-focus", () => { if (!quitting) syncAutostart(readAutostart()); });
 }
 
 // Keep the tray/service alive even when renderer window.close() bypasses BrowserWindow's close event.
